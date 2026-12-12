@@ -4,6 +4,7 @@ pub mod error;
 pub mod logging;
 pub mod net;
 pub mod spec;
+pub mod state;
 pub mod sysinfo;
 
 use tracing::info;
