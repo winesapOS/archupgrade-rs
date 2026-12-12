@@ -41,6 +41,13 @@ pub enum AppError {
     #[error("network request to '{url}' failed: {message}")]
     Network { url: String, message: String },
 
+    #[error("command '{program}' failed with exit code {exit_code}: {stderr}")]
+    CommandFailed {
+        program: String,
+        exit_code: i32,
+        stderr: String,
+    },
+
     #[error("filesystem error at '{path}': {source}")]
     Io {
         path: PathBuf,
@@ -58,7 +65,11 @@ impl AppError {
             Self::PartialFailure(_) => EXIT_PARTIAL_OR_VERIFY,
             Self::SelfUpdated => EXIT_SELF_UPDATED,
             Self::RebootRequired { .. } => EXIT_REBOOT_REQUIRED,
-            Self::NotImplemented(_) | Self::Logging(_) | Self::Network { .. } | Self::Io { .. } => EXIT_FATAL,
+            Self::NotImplemented(_)
+            | Self::Logging(_)
+            | Self::Network { .. }
+            | Self::CommandFailed { .. }
+            | Self::Io { .. } => EXIT_FATAL,
         }
     }
 
