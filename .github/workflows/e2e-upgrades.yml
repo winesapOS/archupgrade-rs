@@ -1,0 +1,94 @@
+name: Historical E2E Upgrades
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: "Snapshot date (YYYY-MM-DD, latest, or all)"
+        required: false
+        default: "all"
+  pull_request:
+    branches:
+      - "release/**"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-static:
+    name: Build Static x86_64 Binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build static x86_64-unknown-linux-musl binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Audit static binary linkage
+        run: bash scripts/audit-static-binary.sh target/x86_64-unknown-linux-musl/release/archupgrade
+      - name: Upload static binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: archupgrade-x86_64-musl
+          path: target/x86_64-unknown-linux-musl/release/archupgrade
+          retention-days: 1
+
+  e2e-matrix:
+    name: E2E Upgrade (${{ matrix.snapshot }})
+    needs: build-static
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        snapshot:
+          - "2022-01-27"
+          - "2022-06-01"
+          - "2023-01-01"
+          - "2023-07-01"
+          - "2024-01-01"
+          - "2024-06-01"
+          - "2025-01-01"
+          - "latest"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip non-selected snapshot on manual dispatch
+        id: filter
+        run: |
+          SELECTED="${{ github.event.inputs.snapshot || 'all' }}"
+          if [ "${SELECTED}" = "all" ] || [ "${SELECTED}" = "${{ matrix.snapshot }}" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Download static binary artifact
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: archupgrade-x86_64-musl
+          path: ./bin
+      - name: Run historical Arch Linux Archive E2E upgrade
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          chmod +x ./bin/archupgrade
+          bash scripts/ci-e2e-container.sh \
+            "${{ matrix.snapshot }}" \
+            ./bin/archupgrade \
+            specs/upstream/arch-base.yml \
+            ./e2e-logs
+      - name: Upload E2E upgrade logs
+        if: always() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs-${{ matrix.snapshot }}
+          path: ./e2e-logs
+          if-no-files-found: ignore
+          retention-days: 7
