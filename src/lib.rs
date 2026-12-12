@@ -1,3 +1,4 @@
+pub mod actions;
 pub mod alpm_db;
 pub mod cli;
 pub mod conditions;
