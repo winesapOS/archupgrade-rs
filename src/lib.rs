@@ -7,6 +7,7 @@ pub mod engine;
 pub mod error;
 pub mod logging;
 pub mod net;
+pub mod self_update;
 pub mod spec;
 pub mod state;
 pub mod sysinfo;
@@ -51,7 +52,7 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
         Command::Status => run_status(&cli.global),
         Command::Download(args) => net::run_download(&args, cli.global.offline),
         Command::Ini(args) => actions::ini::run_ini_cli(&args.action),
-        Command::SelfUpdate(_) => Err(AppError::NotImplemented("self-update".to_owned())),
+        Command::SelfUpdate(args) => self_update::run_self_update_cli(&args, cli.global.offline),
     }
 }
 

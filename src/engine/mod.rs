@@ -22,6 +22,7 @@ use crate::engine::verify::{run_finalization, run_post_upgrade_verification};
 use crate::error::AppError;
 use crate::logging::{ProgressEvent, ProgressEventKind, ProgressReporter};
 use crate::net::HttpClient;
+use crate::self_update::{SelfUpdateOutcome, SelfUpdateRequest, current_target_triple, perform_self_update};
 use crate::spec::count_phases;
 use crate::spec::loader::{HttpSpecFetcher, LoadedSpec, ResolvedSpecGraph, load_spec};
 use crate::spec::schema::{ArchivePackage, Backend, HookStep, PackageEntry, PhaseSpec, ShellAction};
@@ -60,6 +61,8 @@ pub fn apply_spec_with_deps<W: Write>(
 ) -> Result<UpgradeState, AppError> {
     let fetcher = HttpSpecFetcher::new(deps.client.clone(), global.offline);
     let raw_graph = load_spec(spec_ref, &fetcher)?;
+
+    maybe_run_spec_self_update(&raw_graph, global, deps.client)?;
 
     let pf = run_preflight(&raw_graph, global, deps.runner, deps.client, deps.is_root_override)?;
     let vars = build_runtime_vars(&raw_graph, &pf, global);
@@ -347,6 +350,48 @@ fn should_run_phase(
         probe,
     };
     evaluate_condition(cond, &eval_ctx)
+}
+
+fn maybe_run_spec_self_update(
+    graph: &ResolvedSpecGraph,
+    global: &GlobalOptions,
+    client: &HttpClient,
+) -> Result<(), AppError> {
+    let manifest_url = graph
+        .specs
+        .iter()
+        .rev()
+        .find_map(|loaded| loaded.raw.self_update.as_ref().filter(|su| su.enabled))
+        .and_then(|su| su.manifest_url.as_deref());
+
+    let Some(manifest_url) = manifest_url else {
+        return Ok(());
+    };
+
+    if global.dry_run || global.offline {
+        info!(
+            manifest_url,
+            dry_run = global.dry_run,
+            offline = global.offline,
+            "skipping spec self_update"
+        );
+        return Ok(());
+    }
+
+    let current_exe = std::env::current_exe().map_err(|err| AppError::io("current_exe", err))?;
+    let req = SelfUpdateRequest {
+        manifest_url,
+        current_version: crate::version(),
+        target_triple: current_target_triple(),
+        target_bin: &current_exe,
+        check_only: false,
+        offline: false,
+    };
+
+    if matches!(perform_self_update(client, &req)?, SelfUpdateOutcome::Updated { .. }) {
+        return Err(AppError::SelfUpdated);
+    }
+    Ok(())
 }
 
 fn build_runtime_vars(graph: &ResolvedSpecGraph, pf: &PreflightContext, global: &GlobalOptions) -> VarContext {
