@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag for dry-run verification (e.g., v0.1.0-alpha.1)"
+        required: false
+        default: "v0.1.0-alpha.1"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build Static Binary (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            cross_cc: false
+          - target: aarch64-unknown-linux-musl
+            cross_cc: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: Install aarch64 cross C compiler for crypto crates
+        if: matrix.cross_cc
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - name: Build static release binary
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          CC_aarch64_unknown_linux_musl: aarch64-linux-gnu-gcc
+          CFLAGS_aarch64_unknown_linux_musl: "-mno-outline-atomics"
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Audit static binary linkage
+        run: bash scripts/audit-static-binary.sh target/${{ matrix.target }}/release/archupgrade
+      - name: Stage release binary
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/archupgrade" "dist/archupgrade-${{ matrix.target }}"
+          chmod 0755 "dist/archupgrade-${{ matrix.target }}"
+      - name: Upload target artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/archupgrade-${{ matrix.target }}
+          retention-days: 1
+
+  publish:
+    name: Checksums, Manifest, Provenance, & GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built target binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS and manifest.json
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          fi
+          chmod 0755 dist/archupgrade-*
+          (cd dist && sha256sum archupgrade-* > SHA256SUMS)
+          python3 scripts/generate-release-manifest.py \
+            "${TAG}" \
+            "${GITHUB_REPOSITORY}" \
+            dist \
+            dist/manifest.json
+          cat dist/SHA256SUMS
+          cat dist/manifest.json
+      - name: Generate build provenance attestations
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/archupgrade-*
+            dist/SHA256SUMS
+            dist/manifest.json
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PRERELEASE_FLAG=""
+          if [[ "${TAG}" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "${TAG}" \
+            dist/archupgrade-* \
+            dist/SHA256SUMS \
+            dist/manifest.json \
+            --title "${TAG}" \
+            --generate-notes \
+            ${PRERELEASE_FLAG}
