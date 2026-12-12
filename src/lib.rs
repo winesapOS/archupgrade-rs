@@ -3,6 +3,7 @@ pub mod alpm_db;
 pub mod backends;
 pub mod cli;
 pub mod conditions;
+pub mod engine;
 pub mod error;
 pub mod logging;
 pub mod net;
