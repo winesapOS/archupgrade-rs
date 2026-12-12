@@ -38,6 +38,9 @@ pub enum AppError {
     #[error("failed to initialize logging: {0}")]
     Logging(String),
 
+    #[error("network request to '{url}' failed: {message}")]
+    Network { url: String, message: String },
+
     #[error("filesystem error at '{path}': {source}")]
     Io {
         path: PathBuf,
@@ -55,12 +58,20 @@ impl AppError {
             Self::PartialFailure(_) => EXIT_PARTIAL_OR_VERIFY,
             Self::SelfUpdated => EXIT_SELF_UPDATED,
             Self::RebootRequired { .. } => EXIT_REBOOT_REQUIRED,
-            Self::NotImplemented(_) | Self::Logging(_) | Self::Io { .. } => EXIT_FATAL,
+            Self::NotImplemented(_) | Self::Logging(_) | Self::Network { .. } | Self::Io { .. } => EXIT_FATAL,
         }
     }
 
     pub fn to_exit_code(&self) -> ExitCode {
         ExitCode::from(self.exit_code())
+    }
+
+    #[must_use]
+    pub fn network(url: impl Into<String>, message: impl Into<String>) -> Self {
+        Self::Network {
+            url: url.into(),
+            message: message.into(),
+        }
     }
 
     #[must_use]
