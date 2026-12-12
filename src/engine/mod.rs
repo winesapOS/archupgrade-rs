@@ -1,4 +1,5 @@
 pub mod preflight;
+pub mod verify;
 
 use std::collections::BTreeMap;
 use std::io::{self, Write};
@@ -17,6 +18,7 @@ use crate::backends::{CommandRunner, CommandSpec, InstallOptions, SystemCommandR
 use crate::cli::GlobalOptions;
 use crate::conditions::{EvalContext, RealSystemProbe, SystemProbe, evaluate_condition};
 use crate::engine::preflight::{PreflightContext, run_preflight};
+use crate::engine::verify::{run_finalization, run_post_upgrade_verification};
 use crate::error::AppError;
 use crate::logging::{ProgressEvent, ProgressEventKind, ProgressReporter};
 use crate::net::HttpClient;
@@ -166,6 +168,39 @@ pub fn apply_spec_with_deps<W: Write>(
         }
     }
 
+    let final_reboot = match run_finalization(&graph, &pf, &vars, global, deps, &used_backends) {
+        Ok(reboot) => reboot,
+        Err(err) => {
+            state.mark_failed();
+            if !global.dry_run {
+                let _ = store.save_atomic(&state);
+            }
+            emit_progress(
+                &mut reporter,
+                global.progress_hook.as_deref(),
+                &ProgressEvent::new(ProgressEventKind::Error, err.to_string()).with_phase("finalize"),
+            );
+            return Err(err);
+        }
+    };
+
+    let new_db = LocalAlpmDb::load_from_root(&global.root)?;
+    info!(installed_packages = new_db.len(), "captured NEW PACKAGES snapshot");
+    debug!(inventory = %new_db.format_inventory(), "NEW PACKAGES");
+
+    if let Err(err) = run_post_upgrade_verification(&graph, &pf, &vars, global, deps, &state) {
+        state.mark_failed();
+        if !global.dry_run {
+            let _ = store.save_atomic(&state);
+        }
+        emit_progress(
+            &mut reporter,
+            global.progress_hook.as_deref(),
+            &ProgressEvent::new(ProgressEventKind::Error, err.to_string()).with_phase("verify"),
+        );
+        return Err(err);
+    }
+
     state.mark_completed();
     if !global.dry_run {
         store.save_atomic(&state)?;
@@ -175,6 +210,17 @@ pub fn apply_spec_with_deps<W: Write>(
         global.progress_hook.as_deref(),
         &ProgressEvent::new(ProgressEventKind::Complete, "Upgrade complete").with_counts(total_phases, total_phases),
     );
+
+    if final_reboot {
+        if !global.dry_run && !global.no_reboot {
+            sync_filesystems();
+            let _ = deps.runner.run(&CommandSpec::new("reboot", Vec::<String>::new()));
+        }
+        return Err(AppError::RebootRequired {
+            phase: "finalize".to_owned(),
+        });
+    }
+
     Ok(state)
 }
 

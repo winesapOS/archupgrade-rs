@@ -8,7 +8,7 @@ use archupgrade::backends::{CommandResult, CommandRunner, CommandSpec};
 use archupgrade::cli::{GlobalOptions, ProgressFormat, VarAssignment};
 use archupgrade::conditions::SystemProbe;
 use archupgrade::engine::{EngineDeps, apply_spec_with_deps};
-use archupgrade::error::{AppError, EXIT_REBOOT_REQUIRED};
+use archupgrade::error::{AppError, EXIT_PARTIAL_OR_VERIFY, EXIT_REBOOT_REQUIRED};
 use archupgrade::net::HttpClient;
 use archupgrade::state::RunStatus;
 
@@ -339,4 +339,95 @@ upgrade:
     assert_eq!(final_state.status, RunStatus::Completed);
     assert!(final_state.has_flag("keep_me"));
     assert_eq!(final_state.completed_phases.len(), 2);
+}
+
+#[test]
+fn finalize_cleans_used_caches_and_verify_flags_pending_updates_with_exit_4() {
+    let dir = TempDir::new("finalize-verify");
+    let root = dir.0.join("rootfs");
+    seed_root(&root);
+    let spec_path = dir.0.join("verify.yml");
+    let spec = r#"
+version: "1.0.0"
+upgrade:
+  phases:
+    - name: "pkg"
+      actions:
+        - package_install:
+            backend: pacman
+            packages:
+              - "bash"
+finalize:
+  file_write:
+    - path: "/etc/finalized"
+      content: "yes\n"
+  clean-caches: true
+  sync: false
+  verify:
+    pacman_up_to_date: true
+    assertions:
+      - file_contains:
+          path: "/etc/finalized"
+          pattern: "yes"
+      - file_exists: "/etc/missing-assertion-target"
+"#;
+    fs::write(&spec_path, spec).expect("write spec");
+
+    let runner = MockRunner::ok();
+    runner.extra_responses.lock().expect("lock").extend([
+        CommandResult {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+        CommandResult {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+        CommandResult {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+        CommandResult {
+            exit_code: 0,
+            stdout: String::new(),
+            stderr: String::new(),
+        },
+        CommandResult {
+            exit_code: 0,
+            stdout: "https://mirror/core/os/x86_64/bash-5.3-1-x86_64.pkg.tar.zst\n".to_owned(),
+            stderr: String::new(),
+        },
+    ]);
+
+    let client = HttpClient::with_defaults();
+    let deps = EngineDeps {
+        runner: &runner,
+        probe: &MockProbe,
+        client: &client,
+        is_root_override: Some(true),
+        systemd_running_override: Some(false),
+    };
+    let global = make_global(&root);
+
+    let err = apply_spec_with_deps(spec_path.to_str().expect("utf8"), &global, &deps, Vec::new())
+        .expect_err("pending updates and failed assertion must return exit code 4");
+
+    assert_eq!(err.exit_code(), EXIT_PARTIAL_OR_VERIFY);
+    let msg = err.to_string();
+    assert!(msg.contains("1 pacman package update(s) still pending"), "{msg}");
+    assert!(msg.contains("assertion #2 evaluated false"), "{msg}");
+    assert_eq!(
+        fs::read_to_string(root.join("etc/finalized")).expect("finalized file written"),
+        "yes\n"
+    );
+    let ran_clean = runner
+        .calls
+        .lock()
+        .expect("lock")
+        .iter()
+        .any(|c| c.args.contains(&"-Scc".to_owned()));
+    assert!(ran_clean, "clean-caches must invoke pacman -Scc");
 }
