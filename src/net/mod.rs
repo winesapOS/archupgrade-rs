@@ -1,6 +1,7 @@
 pub mod integrity;
 
-use std::io::Read;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::sync::Once;
 use std::time::Duration;
 
@@ -9,7 +10,10 @@ use ureq::Agent;
 use ureq::config::Config;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
+use crate::cli::DownloadArgs;
 use crate::error::AppError;
+use crate::net::integrity::{DownloadOptions, ExpectedHash, download_to_file, download_to_writer};
+use crate::spec::schema::HashAlgorithm;
 
 pub const DEFAULT_CONNECTIVITY_URL: &str = "https://ping.archlinux.org/";
 pub const DEFAULT_CONNECTIVITY_BODY: &str = "This domain is used for connectivity checking";
@@ -166,6 +170,85 @@ impl HttpClient {
         }
 
         Ok(())
+    }
+}
+
+pub fn run_download(args: &DownloadArgs, offline: bool) -> Result<(), AppError> {
+    if offline {
+        return Err(AppError::Preflight(format!(
+            "cannot download '{}' while --offline is enabled",
+            args.url
+        )));
+    }
+
+    let expected_hash = extract_expected_hash(args)?;
+    let client = HttpClient::new(HttpConfig {
+        connect_timeout: Duration::from_secs(args.connect_timeout),
+        request_timeout: Duration::from_secs(args.timeout),
+        retries: args.retry,
+        retry_delay: Duration::from_secs(args.retry_delay),
+        ..HttpConfig::default()
+    });
+
+    if let Some(dest) = resolve_output_path(args)? {
+        let opts = DownloadOptions {
+            expected_hash,
+            continue_download: args.continue_download,
+            verification_retries: args.retry,
+        };
+        download_to_file(&client, &args.url, &dest, &opts)?;
+    } else {
+        let mut stdout = io::stdout().lock();
+        download_to_writer(&client, &args.url, &mut stdout, expected_hash.as_ref())?;
+    }
+
+    Ok(())
+}
+
+fn extract_expected_hash(args: &DownloadArgs) -> Result<Option<ExpectedHash>, AppError> {
+    let mut found: Option<ExpectedHash> = None;
+    for (alg, opt) in [
+        (HashAlgorithm::Sha256, &args.sha256),
+        (HashAlgorithm::Sha512, &args.sha512),
+        (HashAlgorithm::Blake3, &args.blake3),
+    ] {
+        if let Some(hex) = opt {
+            if found.is_some() {
+                return Err(AppError::Cli(
+                    "specify at most one checksum flag (--sha256, --sha512, or --blake3)".to_owned(),
+                ));
+            }
+            found = Some(ExpectedHash::new(alg, hex));
+        }
+    }
+    Ok(found)
+}
+
+fn resolve_output_path(args: &DownloadArgs) -> Result<Option<PathBuf>, AppError> {
+    if let Some(output) = &args.output {
+        return Ok(Some(output.clone()));
+    }
+    if let Some(dir) = &args.output_dir {
+        let name = infer_filename_from_url(&args.url)?;
+        return Ok(Some(dir.join(name)));
+    }
+    Ok(None)
+}
+
+fn infer_filename_from_url(url: &str) -> Result<String, AppError> {
+    let without_fragment = url.split('#').next().unwrap_or(url);
+    let without_query = without_fragment.split('?').next().unwrap_or(without_fragment);
+    let candidate = without_query.rsplit('/').next().unwrap_or("");
+    let file_name = Path::new(candidate)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty() && *s != "." && *s != "..");
+
+    match file_name {
+        Some(name) => Ok(name.to_owned()),
+        None => Err(AppError::Cli(format!(
+            "cannot infer output filename from url '{url}'; pass --output explicitly"
+        ))),
     }
 }
 
