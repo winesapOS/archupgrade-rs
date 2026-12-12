@@ -6,13 +6,11 @@ pub mod net;
 pub mod spec;
 pub mod sysinfo;
 
-use std::path::Path;
-
 use tracing::info;
 
 use crate::cli::{Cli, Command};
 use crate::error::AppError;
-use crate::spec::{count_phases, format_plan, load_and_validate_local_spec};
+use crate::spec::{count_phases, format_plan, load_and_validate_spec};
 
 #[must_use]
 pub const fn version() -> &'static str {
@@ -30,7 +28,7 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
     match cli.command {
         Command::Apply { spec } => Err(AppError::NotImplemented(format!("apply {spec}"))),
         Command::Validate { spec } => {
-            let graph = load_and_validate_local_spec(Path::new(&spec), &cli.global.root, &cli.global.vars)?;
+            let graph = load_and_validate_spec(&spec, &cli.global.root, &cli.global.vars, cli.global.offline)?;
             println!(
                 "Valid specification: {} spec(s), {} phase(s)",
                 graph.specs.len(),
@@ -39,7 +37,7 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
             Ok(())
         }
         Command::Plan { spec } => {
-            let graph = load_and_validate_local_spec(Path::new(&spec), &cli.global.root, &cli.global.vars)?;
+            let graph = load_and_validate_spec(&spec, &cli.global.root, &cli.global.vars, cli.global.offline)?;
             print!("{}", format_plan(&graph));
             Ok(())
         }

@@ -2,8 +2,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::error::AppError;
+use crate::net::HttpClient;
+use crate::net::integrity::hash_bytes;
 use crate::spec::parse_raw_spec;
-use crate::spec::schema::{IncludeEntry, RawSpec};
+use crate::spec::schema::{HashAlgorithm, IncludeEntry, RawSpec};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SpecOrigin {
@@ -45,6 +47,63 @@ impl RemoteSpecFetcher for NoRemoteFetcher {
             "remote include '{url}' is not supported without a configured remote fetcher"
         )))
     }
+}
+
+pub struct HttpSpecFetcher {
+    client: HttpClient,
+    offline: bool,
+}
+
+impl HttpSpecFetcher {
+    #[must_use]
+    pub const fn new(client: HttpClient, offline: bool) -> Self {
+        Self { client, offline }
+    }
+}
+
+impl RemoteSpecFetcher for HttpSpecFetcher {
+    fn fetch(&self, url: &str, expected_sha256: Option<&str>) -> Result<String, AppError> {
+        if self.offline {
+            return Err(AppError::Preflight(format!(
+                "cannot fetch remote include '{url}' while --offline is enabled"
+            )));
+        }
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return Err(AppError::SpecValidation(format!(
+                "unsupported remote include url '{url}'; expected https:// or http://"
+            )));
+        }
+
+        let body = self.client.get_text(url)?;
+        if let Some(expected) = expected_sha256 {
+            let normalized = expected.trim().to_ascii_lowercase();
+            let actual = hash_bytes(body.as_bytes(), HashAlgorithm::Sha256);
+            if actual != normalized {
+                return Err(AppError::SpecValidation(format!(
+                    "sha256 mismatch for remote include '{url}': expected {normalized}, got {actual}"
+                )));
+            }
+        }
+        Ok(body)
+    }
+}
+
+pub fn load_spec(spec_ref: &str, fetcher: &dyn RemoteSpecFetcher) -> Result<ResolvedSpecGraph, AppError> {
+    if spec_ref.starts_with("https://") || spec_ref.starts_with("http://") {
+        let mut active_stack = Vec::new();
+        let mut visited = HashSet::new();
+        let mut specs = Vec::new();
+        load_recursive(
+            SpecOrigin::Remote(spec_ref.to_owned()),
+            None,
+            fetcher,
+            &mut active_stack,
+            &mut visited,
+            &mut specs,
+        )?;
+        return Ok(ResolvedSpecGraph { specs });
+    }
+    load_local_spec_with_fetcher(Path::new(spec_ref), fetcher)
 }
 
 pub fn load_local_spec(path: &Path) -> Result<ResolvedSpecGraph, AppError> {

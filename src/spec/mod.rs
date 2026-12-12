@@ -11,7 +11,8 @@ use semver::Version;
 
 use crate::cli::VarAssignment;
 use crate::error::AppError;
-use crate::spec::loader::{LoadedSpec, ResolvedSpecGraph, load_local_spec};
+use crate::net::HttpClient;
+use crate::spec::loader::{HttpSpecFetcher, LoadedSpec, ResolvedSpecGraph, load_spec};
 use crate::spec::schema::{RawSpec, SUPPORTED_SPEC_MAJOR};
 use crate::spec::validator::validate_graph;
 use crate::spec::vars::{VarContext, interpolate_raw_spec};
@@ -35,12 +36,32 @@ pub fn check_spec_version(version_str: &str) -> Result<Version, AppError> {
     Ok(parsed)
 }
 
+pub fn load_and_validate_spec(
+    spec_ref: &str,
+    root: &Path,
+    cli_vars: &[VarAssignment],
+    offline: bool,
+) -> Result<ResolvedSpecGraph, AppError> {
+    let fetcher = HttpSpecFetcher::new(HttpClient::with_defaults(), offline);
+    let graph = load_spec(spec_ref, &fetcher)?;
+    finalize_loaded_graph(graph, root, cli_vars)
+}
+
 pub fn load_and_validate_local_spec(
     path: &Path,
     root: &Path,
     cli_vars: &[VarAssignment],
 ) -> Result<ResolvedSpecGraph, AppError> {
-    let graph = load_local_spec(path)?;
+    let fetcher = HttpSpecFetcher::new(HttpClient::with_defaults(), true);
+    let graph = loader::load_local_spec_with_fetcher(path, &fetcher)?;
+    finalize_loaded_graph(graph, root, cli_vars)
+}
+
+fn finalize_loaded_graph(
+    graph: ResolvedSpecGraph,
+    root: &Path,
+    cli_vars: &[VarAssignment],
+) -> Result<ResolvedSpecGraph, AppError> {
     let builtins = default_builtin_vars(root);
     let ctx = VarContext::from_graph_and_overrides(&graph, &builtins, cli_vars);
 
