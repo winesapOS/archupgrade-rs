@@ -1,5 +1,6 @@
 pub mod alpm_db;
 pub mod cli;
+pub mod conditions;
 pub mod error;
 pub mod logging;
 pub mod net;
