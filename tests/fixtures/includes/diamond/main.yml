@@ -1,0 +1,10 @@
+version: "1.0.0"
+
+includes:
+  - "./a.yml"
+  - "./b.yml"
+
+upgrade:
+  phases:
+    - name: "main-phase"
+      message: "Main phase"

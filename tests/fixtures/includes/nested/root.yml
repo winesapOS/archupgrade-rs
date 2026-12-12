@@ -1,0 +1,8 @@
+version: "1.0.0"
+
+includes:
+  - "./sub/child.yml"
+
+upgrade:
+  phases:
+    - name: "root-phase"

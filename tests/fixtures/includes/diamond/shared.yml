@@ -1,0 +1,6 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "shared-phase"
+      message: "Shared phase"
