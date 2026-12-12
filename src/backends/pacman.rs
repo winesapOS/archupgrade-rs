@@ -1,12 +1,28 @@
+use std::fs::{self, Permissions};
+use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use tracing::info;
+use rustix::fs::{Gid, Uid, chown};
+use tracing::{info, warn};
 
+use crate::actions::file::lookup_gid;
+use crate::actions::ini::write_file_atomic;
 use crate::backends::{
     CommandResult, CommandRunner, CommandSpec, InstallOptions, PackageBackend, PendingUpdates, RemoveOptions,
     UpgradeOptions,
 };
+use crate::conditions::{SystemProbe, resolve_rooted_path};
 use crate::error::AppError;
+use crate::spec::schema::KeyringRefreshAction;
+use crate::sysinfo::DistroInfo;
+
+const FALLBACK_MIRRORLIST: &str = "\
+Server = https://geo.mirror.pkgbuild.com/$repo/os/$arch
+Server = https://mirror.rackspace.com/archlinux/$repo/os/$arch
+Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch
+Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
+";
 
 pub struct PacmanBackend<'a> {
     runner: &'a dyn CommandRunner,
@@ -68,6 +84,206 @@ impl<'a> PacmanBackend<'a> {
         };
         self.remove(&orphans, &opts)?;
         Ok(orphans)
+    }
+
+    pub fn check_corruption(&self) -> Result<bool, AppError> {
+        let mut sl_args = self.root_args();
+        sl_args.push("-Sl".to_owned());
+        let sl = self.run_raw(&sl_args)?;
+        if contains_corruption_marker(&sl.stdout) || contains_corruption_marker(&sl.stderr) {
+            return Ok(true);
+        }
+
+        let mut q_args = self.root_args();
+        q_args.push("-Q".to_owned());
+        let q = self.run_raw(&q_args)?;
+        Ok(contains_missing_db_marker(&q.stdout) || contains_missing_db_marker(&q.stderr))
+    }
+
+    pub fn sync_dbs(&self, distro: &DistroInfo, probe: &dyn SystemProbe) -> Result<(), AppError> {
+        let mut args = self.root_args();
+        args.push("-Syy".to_owned());
+        if self.run_checked(&args).is_ok() {
+            return Ok(());
+        }
+
+        warn!("failed to synchronize pacman databases; refreshing mirrorlist and retrying");
+        self.refresh_mirrors(distro, probe)?;
+        self.run_checked(&args)?;
+        Ok(())
+    }
+
+    pub fn repair_pacman(
+        &self,
+        only_if_corrupt: bool,
+        distro: &DistroInfo,
+        probe: &dyn SystemProbe,
+    ) -> Result<bool, AppError> {
+        if only_if_corrupt && !self.check_corruption()? {
+            return Ok(false);
+        }
+
+        info!("repairing pacman sync databases and partial downloads");
+        remove_matching_files(&resolve_rooted_path(&self.root, "/var/lib/pacman/sync"), ".db")?;
+        remove_matching_files(&resolve_rooted_path(&self.root, "/var/cache/pacman/pkg"), ".part")?;
+        self.sync_dbs(distro, probe)?;
+        Ok(true)
+    }
+
+    pub fn refresh_mirrors(&self, distro: &DistroInfo, probe: &dyn SystemProbe) -> Result<(), AppError> {
+        let mirrorlist = resolve_rooted_path(&self.root, "/etc/pacman.d/mirrorlist");
+        if self.root == Path::new("/") && distro.matches_distro("manjaro") && probe.command_exists("pacman-mirrors") {
+            let spec = CommandSpec::new("pacman-mirrors", ["--api", "--protocol", "https", "--country", "all"]);
+            let res = self.runner.run(&spec)?;
+            if res.success() {
+                return Ok(());
+            }
+            warn!(
+                exit_code = res.exit_code,
+                "pacman-mirrors failed; falling back to static mirrors"
+            );
+        } else if probe.command_exists("reflector") {
+            let spec = CommandSpec::new(
+                "reflector",
+                [
+                    "--verbose",
+                    "--latest",
+                    "10",
+                    "--sort",
+                    "rate",
+                    "--protocol",
+                    "https",
+                    "--threads",
+                    "10",
+                    "--save",
+                    &mirrorlist.display().to_string(),
+                ],
+            );
+            let res = self.runner.run(&spec)?;
+            if res.success() {
+                return Ok(());
+            }
+            warn!(
+                exit_code = res.exit_code,
+                "reflector failed; falling back to static mirrors"
+            );
+        }
+
+        write_file_atomic(&mirrorlist, FALLBACK_MIRRORLIST.as_bytes())
+    }
+
+    pub fn upgrade_with_recovery(
+        &self,
+        opts: &UpgradeOptions,
+        distro: &DistroInfo,
+        probe: &dyn SystemProbe,
+    ) -> Result<(), AppError> {
+        if opts.sync_dbs {
+            self.sync_dbs(distro, probe)?;
+        }
+
+        let first_opts = UpgradeOptions {
+            sync_dbs: false,
+            ask_replace: opts.ask_replace,
+            retry_with_mirror_refresh: false,
+            retry_overwrite_glob: None,
+        };
+        let first_attempt = self.upgrade(&first_opts);
+        let needs_retry =
+            first_attempt.is_err() || self.check_updates().map(|pending| !pending.is_empty()).unwrap_or(true);
+
+        if !needs_retry {
+            return Ok(());
+        }
+
+        if !opts.retry_with_mirror_refresh && opts.retry_overwrite_glob.is_none() {
+            return first_attempt;
+        }
+
+        warn!("initial system upgrade incomplete; running recovery retry");
+        if opts.retry_with_mirror_refresh {
+            self.refresh_mirrors(distro, probe)?;
+        }
+
+        let mut retry_args = self.root_args();
+        retry_args.push("-Su".to_owned());
+        retry_args.push("--noconfirm".to_owned());
+        if opts.ask_replace {
+            retry_args.push("--ask".to_owned());
+            retry_args.push("4".to_owned());
+        }
+        if let Some(glob) = &opts.retry_overwrite_glob {
+            retry_args.push("--overwrite".to_owned());
+            retry_args.push(glob.clone());
+        }
+        self.run_checked(&retry_args)?;
+        Ok(())
+    }
+
+    pub fn keyring_refresh(&self, action: &KeyringRefreshAction) -> Result<(), AppError> {
+        if action.reinit_gnupg {
+            let gnupg_dir = resolve_rooted_path(&self.root, "/etc/pacman.d/gnupg");
+            if gnupg_dir.exists() {
+                fs::remove_dir_all(&gnupg_dir).map_err(|err| AppError::io(&gnupg_dir, err))?;
+            }
+            self.run_pacman_key(&["--init"])?;
+        }
+        for key in &action.recv_keys {
+            self.run_pacman_key(&["--recv-keys", key])?;
+        }
+        for key in &action.lsign_keys {
+            self.run_pacman_key(&["--lsign-key", key])?;
+        }
+        if !action.populate.is_empty() {
+            let mut args = vec!["--populate"];
+            args.extend(action.populate.iter().map(String::as_str));
+            self.run_pacman_key(&args)?;
+        }
+        Ok(())
+    }
+
+    pub fn fix_pacman_permissions(&self) -> Result<(), AppError> {
+        let alpm_gid = match lookup_gid(&self.root, "alpm") {
+            Ok(gid) => Some(Gid::from_raw(gid)),
+            Err(_) => {
+                info!("alpm group not present; skipping pacman 7 permission repair");
+                return Ok(());
+            }
+        };
+
+        let dirs = [
+            resolve_rooted_path(&self.root, "/var/cache/pacman"),
+            resolve_rooted_path(&self.root, "/var/lib/pacman"),
+        ];
+        for dir in &dirs {
+            fs::create_dir_all(dir).map_err(|err| AppError::io(dir, err))?;
+            chmod_chown_recursive(dir, 0o775, Some(Uid::from_raw(0)), alpm_gid)?;
+        }
+        Ok(())
+    }
+
+    fn run_pacman_key(&self, extra_args: &[&str]) -> Result<(), AppError> {
+        let mut args: Vec<String> = Vec::new();
+        if self.root != Path::new("/") {
+            args.push("--gpgdir".to_owned());
+            args.push(
+                resolve_rooted_path(&self.root, "/etc/pacman.d/gnupg")
+                    .display()
+                    .to_string(),
+            );
+        }
+        args.extend(extra_args.iter().map(|s| (*s).to_owned()));
+
+        let spec = CommandSpec::new("pacman-key", args.clone());
+        let res = self.runner.run(&spec)?;
+        if !res.success() {
+            return Err(AppError::CommandFailed {
+                program: format!("pacman-key {}", args.join(" ")),
+                exit_code: res.exit_code,
+                stderr: res.stderr.trim().to_owned(),
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn root_args(&self) -> Vec<String> {
@@ -197,6 +413,56 @@ impl PackageBackend for PacmanBackend<'_> {
 fn is_pending_package_url(line: &str) -> bool {
     let has_scheme = line.starts_with("http://") || line.starts_with("https://") || line.starts_with("file://");
     has_scheme && line.contains(".pkg.tar.")
+}
+
+fn contains_corruption_marker(text: &str) -> bool {
+    text.contains("could not parse") || text.contains("could not read") || text.contains("invalid or corrupted")
+}
+
+fn contains_missing_db_marker(text: &str) -> bool {
+    text.contains("warning: database file for")
+}
+
+fn remove_matching_files(dir: &Path, suffix: &str) -> Result<(), AppError> {
+    let entries = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(AppError::io(dir, err)),
+    };
+    for entry_res in entries {
+        let entry = entry_res.map_err(|err| AppError::io(dir, err))?;
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|n| n.ends_with(suffix))
+        {
+            fs::remove_file(&path).map_err(|err| AppError::io(&path, err))?;
+        }
+    }
+    Ok(())
+}
+
+fn chmod_chown_recursive(dir: &Path, mode: u32, uid: Option<Uid>, gid: Option<Gid>) -> Result<(), AppError> {
+    fs::set_permissions(dir, Permissions::from_mode(mode)).map_err(|err| AppError::io(dir, err))?;
+    if crate::sysinfo::is_root() {
+        chown(dir, uid, gid).map_err(|err| AppError::io(dir, std::io::Error::from(err)))?;
+    }
+
+    for entry_res in fs::read_dir(dir).map_err(|err| AppError::io(dir, err))? {
+        let entry = entry_res.map_err(|err| AppError::io(dir, err))?;
+        let path = entry.path();
+        if path.is_dir() {
+            chmod_chown_recursive(&path, mode, uid, gid)?;
+        } else {
+            fs::set_permissions(&path, Permissions::from_mode(mode)).map_err(|err| AppError::io(&path, err))?;
+            if crate::sysinfo::is_root() {
+                chown(&path, uid, gid).map_err(|err| AppError::io(&path, std::io::Error::from(err)))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -333,5 +599,110 @@ mod tests {
             calls[1].args,
             vec!["-R", "--noconfirm", "-n", "-s", "orphan-a", "orphan-b"]
         );
+    }
+
+    struct EmptyProbe;
+
+    impl SystemProbe for EmptyProbe {
+        fn command_exists(&self, _: &str) -> bool {
+            false
+        }
+        fn service_enabled(&self, _: &str) -> bool {
+            false
+        }
+        fn service_active(&self, _: &str) -> bool {
+            false
+        }
+        fn command_succeeds(&self, _: &str) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn detects_corruption_refreshes_mirrors_and_retries_upgrade() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("archupgrade-pacman-{}-{id}", std::process::id()));
+        fs::create_dir_all(root_path.join("var/lib/pacman/sync")).expect("mkdir sync");
+        fs::write(root_path.join("var/lib/pacman/sync/extra.db"), b"bad").expect("write db");
+
+        let runner = ScriptedRunner::with_responses(vec![
+            CommandResult {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: "error: could not parse package description file".to_owned(),
+            },
+            CommandResult {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: "failed to sync".to_owned(),
+            },
+            ScriptedRunner::ok_result(""),
+            CommandResult {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: "file exists in filesystem".to_owned(),
+            },
+            ScriptedRunner::ok_result(""),
+        ]);
+
+        let backend = PacmanBackend::new(&runner, "/usr/bin/pacman-static", &root_path);
+        let distro = DistroInfo {
+            id: "arch".to_owned(),
+            ..DistroInfo::default()
+        };
+
+        let repaired = backend
+            .repair_pacman(true, &distro, &EmptyProbe)
+            .expect("repair succeeds after mirror refresh");
+        assert!(repaired);
+        assert!(!root_path.join("var/lib/pacman/sync/extra.db").exists());
+        assert!(
+            fs::read_to_string(root_path.join("etc/pacman.d/mirrorlist"))
+                .expect("mirrorlist written")
+                .contains("geo.mirror.pkgbuild.com")
+        );
+
+        backend
+            .upgrade_with_recovery(
+                &UpgradeOptions {
+                    sync_dbs: false,
+                    ask_replace: true,
+                    retry_with_mirror_refresh: true,
+                    retry_overwrite_glob: Some("*".into()),
+                },
+                &distro,
+                &EmptyProbe,
+            )
+            .expect("upgrade recovers with overwrite");
+
+        let calls = runner.calls.lock().expect("lock");
+        let last = calls.last().expect("has retry call");
+        assert!(last.args.contains(&"--overwrite".to_owned()));
+        assert!(last.args.contains(&"*".to_owned()));
+        let _ = fs::remove_dir_all(&root_path);
+    }
+
+    #[test]
+    fn executes_keyring_refresh_steps_in_order() {
+        let runner = ScriptedRunner::with_responses(vec![]);
+        let backend = PacmanBackend::new(&runner, "/usr/bin/pacman-static", "/");
+        backend
+            .keyring_refresh(&KeyringRefreshAction {
+                reinit_gnupg: false,
+                recv_keys: vec!["KEY1".into()],
+                lsign_keys: vec!["KEY1".into()],
+                populate: vec!["archlinux".into()],
+            })
+            .expect("keyring refresh ok");
+
+        let calls = runner.calls.lock().expect("lock");
+        assert_eq!(calls[0].program, "pacman-key");
+        assert_eq!(calls[0].args, vec!["--recv-keys", "KEY1"]);
+        assert_eq!(calls[1].args, vec!["--lsign-key", "KEY1"]);
+        assert_eq!(calls[2].args, vec!["--populate", "archlinux"]);
     }
 }
