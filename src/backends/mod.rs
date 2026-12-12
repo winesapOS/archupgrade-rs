@@ -1,4 +1,6 @@
 pub mod archive;
+pub mod aur;
+pub mod flatpak;
 pub mod pacman;
 
 use crate::error::AppError;
