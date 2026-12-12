@@ -22,6 +22,18 @@ pub enum RunStatus {
     Failed,
 }
 
+impl RunStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::AwaitingReboot => "awaiting_reboot",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpgradeState {
     pub schema_version: u32,
@@ -230,6 +242,47 @@ impl StateStore {
         existing.pending_reboot_after = None;
         existing.updated_at = utc_timestamp_compact();
         Ok(existing)
+    }
+}
+
+#[must_use]
+pub fn format_status_human(state: Option<&UpgradeState>, state_path: &Path) -> String {
+    let Some(state) = state else {
+        return format!("Status: idle (no upgrade state recorded at {})\n", state_path.display());
+    };
+
+    let mut out = String::new();
+    out.push_str(&format!("Status: {}\n", state.status.as_str()));
+    out.push_str(&format!("Spec: {}\n", state.spec_ref));
+    out.push_str(&format!("Digest: {}\n", state.spec_digest));
+    out.push_str(&format!("Started: {}\n", state.started_at));
+    out.push_str(&format!("Updated: {}\n", state.updated_at));
+    if state.completed_phases.is_empty() {
+        out.push_str("Completed phases (0): none\n");
+    } else {
+        out.push_str(&format!(
+            "Completed phases ({}): {}\n",
+            state.completed_phases.len(),
+            state.completed_phases.join(", ")
+        ));
+    }
+    if state.flags.is_empty() {
+        out.push_str("Flags (0): none\n");
+    } else {
+        let flags: Vec<&str> = state.flags.iter().map(String::as_str).collect();
+        out.push_str(&format!("Flags ({}): {}\n", flags.len(), flags.join(", ")));
+    }
+    if let Some(phase) = &state.pending_reboot_after {
+        out.push_str(&format!("Pending reboot after: {phase}\n"));
+    }
+    out
+}
+
+pub fn format_status_json(state: Option<&UpgradeState>) -> Result<String, AppError> {
+    match state {
+        Some(state) => serde_json::to_string_pretty(state)
+            .map_err(|err| AppError::Preflight(format!("failed serializing status: {err}"))),
+        None => Ok("{\n  \"status\": \"idle\"\n}".to_owned()),
     }
 }
 

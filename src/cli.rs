@@ -1,7 +1,22 @@
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+
+pub const LOCKED_CLIENT_NAMES: &[&str] = &["pacman", "pacman-static", "paru", "paru-static", "yay", "pamac"];
+
+#[must_use]
+pub fn locked_client_guard_message(argv0: &str) -> Option<String> {
+    let name = Path::new(argv0).file_name().and_then(OsStr::to_str)?;
+    if LOCKED_CLIENT_NAMES.contains(&name) {
+        return Some(format!(
+            "error: '{name}' is disabled while system packages are managed by archupgrade; \
+             run 'archupgrade status' or 'archupgrade apply <spec>' instead"
+        ));
+    }
+    None
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub enum ProgressFormat {
@@ -287,5 +302,16 @@ mod tests {
     fn rejects_invalid_var_assignment() {
         assert!("missing_equals".parse::<VarAssignment>().is_err());
         assert!("=empty_key".parse::<VarAssignment>().is_err());
+    }
+
+    #[test]
+    fn detects_locked_client_symlink_names() {
+        assert!(locked_client_guard_message("pacman").is_some());
+        assert!(locked_client_guard_message("/usr/bin/pacman").is_some());
+        assert!(locked_client_guard_message("/usr/local/bin/paru-static").is_some());
+        assert!(locked_client_guard_message("/usr/bin/yay").is_some());
+        assert!(locked_client_guard_message("/usr/bin/pamac").is_some());
+        assert!(locked_client_guard_message("archupgrade").is_none());
+        assert!(locked_client_guard_message("/usr/bin/archupgrade").is_none());
     }
 }

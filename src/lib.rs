@@ -14,9 +14,10 @@ pub mod tools;
 
 use tracing::info;
 
-use crate::cli::{Cli, Command};
+use crate::cli::{Cli, Command, GlobalOptions, ProgressFormat};
 use crate::error::AppError;
 use crate::spec::{count_phases, format_plan, load_and_validate_spec};
+use crate::state::{StateStore, format_status_human, format_status_json};
 
 #[must_use]
 pub const fn version() -> &'static str {
@@ -47,11 +48,25 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
             print!("{}", format_plan(&graph));
             Ok(())
         }
-        Command::Status => Err(AppError::NotImplemented("status".to_owned())),
+        Command::Status => run_status(&cli.global),
         Command::Download(args) => net::run_download(&args, cli.global.offline),
         Command::Ini(args) => actions::ini::run_ini_cli(&args.action),
         Command::SelfUpdate(_) => Err(AppError::NotImplemented("self-update".to_owned())),
     }
+}
+
+fn run_status(global: &GlobalOptions) -> Result<(), AppError> {
+    let store = StateStore::for_root(&global.root);
+    let state = store.load()?;
+    match global.progress_format {
+        ProgressFormat::Json => {
+            println!("{}", format_status_json(state.as_ref())?);
+        }
+        ProgressFormat::Human | ProgressFormat::Quiet => {
+            print!("{}", format_status_human(state.as_ref(), store.path()));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
