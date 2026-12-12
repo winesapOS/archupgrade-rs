@@ -46,7 +46,7 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
         }
         Command::Status => Err(AppError::NotImplemented("status".to_owned())),
         Command::Download(args) => net::run_download(&args, cli.global.offline),
-        Command::Ini(_) => Err(AppError::NotImplemented("ini".to_owned())),
+        Command::Ini(args) => actions::ini::run_ini_cli(&args.action),
         Command::SelfUpdate(_) => Err(AppError::NotImplemented("self-update".to_owned())),
     }
 }
