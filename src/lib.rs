@@ -9,6 +9,7 @@ pub mod net;
 pub mod spec;
 pub mod state;
 pub mod sysinfo;
+pub mod tools;
 
 use tracing::info;
 
