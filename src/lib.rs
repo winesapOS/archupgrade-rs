@@ -1,3 +1,4 @@
+pub mod alpm_db;
 pub mod cli;
 pub mod error;
 pub mod logging;
