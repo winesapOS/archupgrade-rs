@@ -32,7 +32,7 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
     info!(root = %cli.global.root.display(), dry_run = cli.global.dry_run, "starting archupgrade");
 
     match cli.command {
-        Command::Apply { spec } => Err(AppError::NotImplemented(format!("apply {spec}"))),
+        Command::Apply { spec } => engine::apply_spec(&spec, &cli.global),
         Command::Validate { spec } => {
             let graph = load_and_validate_spec(&spec, &cli.global.root, &cli.global.vars, cli.global.offline)?;
             println!(
