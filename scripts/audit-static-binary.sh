@@ -15,7 +15,7 @@ fi
 
 FILE_INFO="$(file "${BIN}")"
 echo "${FILE_INFO}"
-if ! echo "${FILE_INFO}" | grep -Eq 'static(-pie)? linked'; then
+if ! echo "${FILE_INFO}" | grep -Eq 'static(ally|-pie)? linked'; then
     echo "error: binary is not statically linked" >&2
     exit 1
 fi
