@@ -1,0 +1,40 @@
+version: "1.0.0"
+
+includes:
+  - "./arch-pacman-prep.yml"
+  - "./arch-news-jdk21.yml"
+  - "./arch-news-plasma6.yml"
+  - "./arch-news-linux-firmware-2025-06.yml"
+
+preflight:
+  require_root: true
+  required_space: "5GiB"
+  connectivity:
+    enabled: true
+  tools:
+    pacman_static:
+      prefer: true
+
+upgrade:
+  phases:
+    - name: "full-system-upgrade"
+      message: "Upgrading all system packages..."
+      actions:
+        - system_upgrade:
+            sync_dbs: true
+            ask_replace: true
+            retry_with_mirror_refresh: true
+
+    - name: "post-upgrade-permissions"
+      message: "Verifying Pacman cache and sync permissions..."
+      actions:
+        - fix_pacman_permissions:
+            enabled: true
+
+finalize:
+  clean_caches: false
+  sync: true
+  verify:
+    pacman_up_to_date: true
+    connectivity: true
+  reboot: false

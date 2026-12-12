@@ -1,0 +1,30 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "arch-news-pacman7"
+      message: "Applying Pacman 6.1/7.0 configuration and permission updates..."
+      actions:
+        - when:
+            file_contains:
+              path: "/etc/pacman.conf"
+              pattern: "^\\[community\\]$"
+              regex: true
+          ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - delete_section: "community"
+        - when:
+            package_version:
+              name: "pacman"
+              op: "=="
+              version: "6.1.0"
+          ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - set_key:
+                  section: "options"
+                  key: "XferCommand"
+                  value: "{{archupgrade_bin}} download --retry 10 --retry-delay 5 -o %o %u"
+        - fix_pacman_permissions:
+            enabled: true

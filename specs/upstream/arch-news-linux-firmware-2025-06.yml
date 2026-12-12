@@ -1,0 +1,28 @@
+version: "1.0.0"
+
+includes:
+  - "./arch-pacman-prep.yml"
+
+upgrade:
+  phases:
+    - name: "arch-news-linux-firmware-2025-06"
+      message: "Applying Arch Linux News 2025-06-21 linux-firmware split intervention..."
+      when:
+        package_version:
+          name: "linux-firmware"
+          op: "<"
+          version: "20250613.12fe085f-5"
+      actions:
+        - package_remove:
+            packages:
+              - "linux-firmware"
+            recursive: false
+            nosave: false
+            nodeps: 2
+            ignore_missing: true
+        - package_install:
+            backend: pacman
+            packages:
+              - "linux-firmware"
+            needed: false
+            ask_replace: true

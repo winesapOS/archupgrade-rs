@@ -37,6 +37,11 @@ jobs:
         run: cargo clippy --all-targets --all-features -- -D warnings
       - name: Run tests
         run: cargo test --all-targets
+      - name: Validate repository specs
+        run: |
+          for spec in specs/upstream/*.yml; do
+            cargo run --locked -- validate "${spec}"
+          done
 
   static-musl-x86_64:
     name: Static musl Build & Legacy Smoke (x86_64)

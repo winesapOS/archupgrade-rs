@@ -1,0 +1,53 @@
+version: "1.0.0"
+
+includes:
+  - "./arch-pacman-prep.yml"
+
+upgrade:
+  phases:
+    - name: "arch-news-jdk21"
+      message: "Applying Arch Linux News 2023-11-02 JDK/JRE 21 intervention..."
+      when:
+        any:
+          - package_version:
+              name: "jdk-openjdk"
+              op: "<"
+              version: "21.u35-1"
+          - package_version:
+              name: "jre-openjdk"
+              op: "<"
+              version: "21.u35-1"
+          - package_version:
+              name: "jre-openjdk-headless"
+              op: "<"
+              version: "21.u35-1"
+      actions:
+        - when:
+            package_installed: "jdk-openjdk"
+          package_install:
+            backend: pacman
+            packages:
+              - "jdk-openjdk"
+            needed: false
+            ask_replace: true
+        - when:
+            all:
+              - package_not_installed: "jdk-openjdk"
+              - package_installed: "jre-openjdk"
+          package_install:
+            backend: pacman
+            packages:
+              - "jre-openjdk"
+            needed: false
+            ask_replace: true
+        - when:
+            all:
+              - package_not_installed: "jdk-openjdk"
+              - package_not_installed: "jre-openjdk"
+              - package_installed: "jre-openjdk-headless"
+          package_install:
+            backend: pacman
+            packages:
+              - "jre-openjdk-headless"
+            needed: false
+            ask_replace: true

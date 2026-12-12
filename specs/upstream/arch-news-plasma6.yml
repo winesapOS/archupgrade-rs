@@ -1,0 +1,36 @@
+version: "1.0.0"
+
+includes:
+  - "./arch-pacman-prep.yml"
+
+upgrade:
+  phases:
+    - name: "arch-news-plasma6"
+      message: "Applying Arch Linux KDE Plasma 5 to Plasma 6 intervention..."
+      when:
+        any:
+          - package_installed: "plasma-wayland-session"
+          - package_installed: "phonon-qt5-gstreamer"
+          - package_version:
+              name: "plasma-desktop"
+              op: "<"
+              version: "6.0.0"
+      actions:
+        - when:
+            package_installed: "plasma-wayland-session"
+          package_remove:
+            packages:
+              - "plasma-wayland-session"
+            recursive: false
+            nosave: false
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            package_installed: "phonon-qt5-gstreamer"
+          package_remove:
+            packages:
+              - "phonon-qt5-gstreamer"
+            recursive: false
+            nosave: false
+            nodeps: 2
+            ignore_missing: true

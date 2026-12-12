@@ -1,0 +1,23 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "manjaro-keyrings"
+      message: "Refreshing Manjaro and Arch Linux keyrings..."
+      when:
+        distro: "manjaro"
+      actions:
+        - refresh_mirrors:
+            only_on_sync_failure: true
+        - keyring_refresh:
+            reinit_gnupg: false
+            populate:
+              - "archlinux"
+              - "manjaro"
+        - package_install:
+            backend: pacman
+            packages:
+              - "archlinux-keyring"
+              - "manjaro-keyring"
+            needed: false
+            ask_replace: true

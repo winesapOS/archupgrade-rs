@@ -55,3 +55,42 @@ fn plan_prints_phases_in_topological_order() {
     let idx_main = stdout.find("4. main::main-phase").expect("main phase listed fourth");
     assert!(idx_shared < idx_a && idx_a < idx_b && idx_b < idx_main);
 }
+
+#[test]
+fn validate_and_plan_all_upstream_specs() {
+    let upstream_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("specs/upstream");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&upstream_dir)
+        .expect("read specs/upstream")
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 7, "expected all upstream specs");
+
+    for path in &paths {
+        let out = Command::new(bin_path())
+            .args(["validate", path.to_str().expect("utf8 path")])
+            .output()
+            .expect("validate upstream spec");
+        assert_eq!(
+            out.status.code(),
+            Some(i32::from(EXIT_OK)),
+            "failed validating {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    let arch_base = upstream_dir.join("arch-base.yml");
+    let plan = Command::new(bin_path())
+        .args(["plan", arch_base.to_str().expect("utf8 path")])
+        .output()
+        .expect("plan arch-base");
+    assert_eq!(plan.status.code(), Some(i32::from(EXIT_OK)));
+    let stdout = String::from_utf8_lossy(&plan.stdout);
+    let idx_pacman7 = stdout.find("arch-news-pacman7").expect("pacman7 phase");
+    let idx_prep = stdout.find("pacman-preparation").expect("prep phase");
+    let idx_fw = stdout.find("arch-news-linux-firmware-2025-06").expect("firmware phase");
+    let idx_upgrade = stdout.find("full-system-upgrade").expect("upgrade phase");
+    assert!(idx_pacman7 < idx_prep && idx_prep < idx_fw && idx_fw < idx_upgrade);
+}

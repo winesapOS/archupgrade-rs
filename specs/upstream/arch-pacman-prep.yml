@@ -1,0 +1,38 @@
+version: "1.0.0"
+
+includes:
+  - "./arch-news-pacman7.yml"
+  - "./manjaro-keyrings.yml"
+
+upgrade:
+  phases:
+    - name: "pacman-preparation"
+      message: "Preparing package databases, mirrors, and keyrings..."
+      actions:
+        - when:
+            service_active: "packagekit"
+          systemd:
+            action: stop_and_mask
+            units:
+              - "packagekit"
+            ignore_missing: true
+        - pacman_repair:
+            only_if_corrupt: true
+        - refresh_mirrors:
+            only_on_sync_failure: true
+        - when:
+            not:
+              distro: "manjaro"
+          keyring_refresh:
+            reinit_gnupg: false
+            populate:
+              - "archlinux"
+        - when:
+            not:
+              distro: "manjaro"
+          package_install:
+            backend: pacman
+            packages:
+              - "archlinux-keyring"
+            needed: false
+            ask_replace: true
