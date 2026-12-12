@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  hygiene:
+    name: Hygiene & Line Limits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify line length, spaces, and file line limits
+        run: python3 scripts/check-hygiene.py
+
+  lint-and-test:
+    name: Format, Clippy, & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Run Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+      - name: Run tests
+        run: cargo test --all-targets
+
+  static-musl-x86_64:
+    name: Static musl Build & Legacy Smoke (x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build static x86_64-unknown-linux-musl binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Audit static binary linkage
+        run: bash scripts/audit-static-binary.sh target/x86_64-unknown-linux-musl/release/archupgrade
+      - name: Run binary inside legacy and minimal Linux containers
+        run: |
+          BIN="${PWD}/target/x86_64-unknown-linux-musl/release/archupgrade"
+          for image in debian:buster-slim ubuntu:20.04 alpine:3.16 archlinux:latest; do
+            echo "=== Smoke testing in ${image} ==="
+            docker run --rm -v "${BIN}:/usr/local/bin/archupgrade:ro" "${image}" \
+              /usr/local/bin/archupgrade --version
+          done
+
+  static-musl-aarch64:
+    name: Static musl Cross-Build & Audit (aarch64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust aarch64 musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build static aarch64-unknown-linux-musl binary
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+        run: cargo build --release --locked --target aarch64-unknown-linux-musl
+      - name: Audit static aarch64 binary linkage
+        run: bash scripts/audit-static-binary.sh target/aarch64-unknown-linux-musl/release/archupgrade
