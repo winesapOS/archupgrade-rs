@@ -1,3 +1,5 @@
+pub mod integrity;
+
 use std::io::Read;
 use std::sync::Once;
 use std::time::Duration;
