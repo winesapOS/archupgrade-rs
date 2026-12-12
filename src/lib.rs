@@ -1,6 +1,7 @@
 pub mod cli;
 pub mod error;
 pub mod logging;
+pub mod spec;
 
 use tracing::info;
 
