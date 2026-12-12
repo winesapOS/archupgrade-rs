@@ -1,3 +1,5 @@
+pub mod pacman;
+
 use crate::error::AppError;
 
 pub use crate::actions::shell::{CommandResult, CommandRunner, CommandSpec, SystemCommandRunner};
