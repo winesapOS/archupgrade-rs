@@ -3,6 +3,7 @@ pub mod cli;
 pub mod error;
 pub mod logging;
 pub mod spec;
+pub mod sysinfo;
 
 use std::path::Path;
 

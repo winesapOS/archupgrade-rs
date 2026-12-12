@@ -119,11 +119,23 @@ fn default_builtin_vars(root: &Path) -> BTreeMap<String, String> {
     let bin = std::env::current_exe()
         .ok()
         .map_or_else(|| "archupgrade".to_owned(), |p| p.display().to_string());
+    let distro_info = crate::sysinfo::detect_distro(root).unwrap_or_default();
+    let distro = if distro_info.id.is_empty() {
+        "unknown".to_owned()
+    } else {
+        distro_info.id
+    };
+    let distro_like = if distro_info.id_like.is_empty() {
+        distro.clone()
+    } else {
+        distro_info.id_like.join(" ")
+    };
+
     map.insert("archupgrade_bin".to_owned(), bin);
     map.insert("arch".to_owned(), std::env::consts::ARCH.to_owned());
     map.insert("root".to_owned(), root.display().to_string());
-    map.insert("distro".to_owned(), "unknown".to_owned());
-    map.insert("distro_like".to_owned(), "unknown".to_owned());
+    map.insert("distro".to_owned(), distro);
+    map.insert("distro_like".to_owned(), distro_like);
     map.insert("pacman_bin".to_owned(), "pacman".to_owned());
     map.insert("aur_bin".to_owned(), "paru".to_owned());
     map
