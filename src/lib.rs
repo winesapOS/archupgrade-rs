@@ -1,5 +1,6 @@
 pub mod actions;
 pub mod alpm_db;
+pub mod backends;
 pub mod cli;
 pub mod conditions;
 pub mod error;
