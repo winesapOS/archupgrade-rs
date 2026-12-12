@@ -1,0 +1,12 @@
+version: "1.0.0"
+
+includes:
+  - "../upstream/arch-base.yml"
+
+upgrade:
+  phases:
+    - name: "cleanup-orphans"
+      message: "Removing orphaned packages..."
+      actions:
+        - remove_orphans:
+            enabled: true

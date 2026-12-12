@@ -94,3 +94,41 @@ fn validate_and_plan_all_upstream_specs() {
     let idx_upgrade = stdout.find("full-system-upgrade").expect("upgrade phase");
     assert!(idx_pacman7 < idx_prep && idx_prep < idx_fw && idx_fw < idx_upgrade);
 }
+
+#[test]
+fn validate_and_plan_all_example_specs() {
+    let examples_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("specs/examples");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&examples_dir)
+        .expect("read specs/examples")
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 3, "expected all example specs");
+
+    for path in &paths {
+        let validate = Command::new(bin_path())
+            .args(["validate", path.to_str().expect("utf8 path")])
+            .output()
+            .expect("validate example spec");
+        assert_eq!(
+            validate.status.code(),
+            Some(i32::from(EXIT_OK)),
+            "failed validating {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&validate.stderr)
+        );
+
+        let plan = Command::new(bin_path())
+            .args(["plan", path.to_str().expect("utf8 path")])
+            .output()
+            .expect("plan example spec");
+        assert_eq!(
+            plan.status.code(),
+            Some(i32::from(EXIT_OK)),
+            "failed planning {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&plan.stderr)
+        );
+    }
+}

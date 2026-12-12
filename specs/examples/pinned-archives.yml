@@ -1,0 +1,37 @@
+version: "1.0.0"
+
+preflight:
+  require_root: true
+  required_space: "2GiB"
+  connectivity:
+    enabled: true
+
+upgrade:
+  phases:
+    - name: "install-pinned-packages"
+      message: "Installing hash-verified package archives..."
+      backend: archive
+      packages:
+        - name: "example-keyring"
+          url: "https://example.invalid/repo/example-keyring-20250101-1-any.pkg.tar.zst"
+          hash: "0000000000000000000000000000000000000000000000000000000000000000"
+          hash-algorithm: "sha256"
+        - name: "example-mirrorlist"
+          url: "https://example.invalid/repo/example-mirrorlist-20250101-1-any.pkg.tar.zst"
+          hash: "1111111111111111111111111111111111111111111111111111111111111111"
+          hash-algorithm: "sha256"
+
+    - name: "post-archive-upgrade"
+      message: "Running full system upgrade after pinned archive install..."
+      actions:
+        - system_upgrade:
+            sync_dbs: true
+            ask_replace: true
+            retry_with_mirror_refresh: true
+
+finalize:
+  sync: true
+  clean_caches: false
+  verify:
+    pacman_up_to_date: true
+    connectivity: true

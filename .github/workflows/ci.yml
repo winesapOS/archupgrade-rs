@@ -39,8 +39,9 @@ jobs:
         run: cargo test --all-targets
       - name: Validate repository specs
         run: |
-          for spec in specs/upstream/*.yml; do
+          for spec in specs/upstream/*.yml specs/examples/*.yml; do
             cargo run --locked -- validate "${spec}"
+            cargo run --locked -- plan "${spec}" >/dev/null
           done
 
   static-musl-x86_64:

@@ -1,0 +1,148 @@
+version: "1.0.0"
+
+vars:
+  user: "winesap"
+  image_type: "performance"
+
+includes:
+  - "../upstream/arch-pacman-prep.yml"
+  - "../upstream/arch-news-jdk21.yml"
+  - "../upstream/arch-news-plasma6.yml"
+  - "../upstream/arch-news-linux-firmware-2025-06.yml"
+
+self_update:
+  enabled: true
+  manifest_url: "https://github.com/winesapOS/archupgrade-rs/releases/latest/download/manifest.json"
+
+preflight:
+  require_root: true
+  required_space: "5GiB"
+  connectivity:
+    enabled: true
+    url: "https://ping.archlinux.org/"
+    expected_body: "This domain is used for connectivity checking"
+    timeout_secs: 15
+    retries: 3
+  tools:
+    pacman_static:
+      prefer: true
+      min_version: "7.0.0"
+    aur:
+      prefer:
+        - "paru-static"
+        - "paru"
+        - "yay"
+      user: "{{user}}"
+
+upgrade:
+  phases:
+    - name: "winesapos-pre-upgrade-fixes"
+      message: "Applying derivative pre-upgrade fixes and configuration updates..."
+      actions:
+        - when:
+            package_version:
+              name: "fatx"
+              op: "<"
+              version: "1.9"
+          set_flag: "reinstall_fatx"
+        - when:
+            flag: "reinstall_fatx"
+          package_remove:
+            packages:
+              - "fatx"
+            recursive: true
+            nosave: true
+        - when:
+            package_installed: "steamtinkerlaunch"
+          package_replace:
+            remove:
+              - "steamtinkerlaunch"
+            install_backend: aur
+            install:
+              - "steamtinkerlaunch-git"
+        - when:
+            file_exists: "/usr/lib/systemd/system/sleep-rfkill.service"
+          systemd:
+            action: disable_now
+            units:
+              - "sleep-rfkill"
+            ignore_missing: true
+        - when:
+            file_exists: "/usr/lib/systemd/system/sleep-rfkill.service"
+          file_remove:
+            - "/usr/lib/systemd/system/sleep-rfkill.service"
+        - text_edit:
+            path: "/etc/gai.conf"
+            op: write_if_not_matching
+            pattern: "^precedence ::ffff:0:0/96  100$"
+            regex: true
+            content: |
+              label  ::1/128       0
+              label  ::/0          1
+              label  2002::/16     2
+              label ::/96          3
+              label ::ffff:0:0/96  4
+              precedence  ::1/128       50
+              precedence  ::/0          40
+              precedence  2002::/16     30
+              precedence ::/96          20
+              precedence ::ffff:0:0/96  100
+        - when:
+            file_exists: "/etc/default/grub"
+          ini_edit:
+            path: "/etc/default/grub"
+            ops:
+              - set_key:
+                  section: ""
+                  key: "GRUB_GFXMODE"
+                  value: "1280x720,auto"
+                  no_spaces: true
+
+    - name: "full-system-upgrade"
+      message: "Upgrading all system packages..."
+      actions:
+        - system_upgrade:
+            sync_dbs: true
+            ask_replace: true
+            retry_with_mirror_refresh: true
+        - fix_pacman_permissions:
+            enabled: true
+
+    - name: "winesapos-flatpak-and-aur"
+      message: "Upgrading Flatpak applications and AUR packages..."
+      actions:
+        - when:
+            command_exists: "flatpak"
+          flatpak_upgrade:
+            system: true
+            user: "{{user}}"
+            repair: true
+            uninstall_unused: true
+        - when:
+            var:
+              name: "image_type"
+              neq: "minimal"
+          aur_upgrade:
+            retry_overwrite_glob: "*"
+            user: "{{user}}"
+        - when:
+            flag: "reinstall_fatx"
+          package_install:
+            backend: pacman
+            packages:
+              - "fatx"
+            needed: true
+            ask_replace: true
+
+finalize:
+  shell:
+    - "mkinitcpio -P"
+    - "grub-mkconfig -o /boot/grub/grub.cfg"
+    - "systemctl unmask packagekit || true"
+  clean_caches: false
+  sync: true
+  verify:
+    pacman_up_to_date: true
+    aur_up_to_date: true
+    connectivity: true
+  reboot: false
