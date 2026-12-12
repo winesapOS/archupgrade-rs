@@ -3,10 +3,18 @@ pub mod schema;
 pub mod validator;
 pub mod vars;
 
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
 use semver::Version;
 
+use crate::cli::VarAssignment;
 use crate::error::AppError;
+use crate::spec::loader::{LoadedSpec, ResolvedSpecGraph, load_local_spec};
 use crate::spec::schema::{RawSpec, SUPPORTED_SPEC_MAJOR};
+use crate::spec::validator::validate_graph;
+use crate::spec::vars::{VarContext, interpolate_raw_spec};
 
 pub fn parse_raw_spec(yaml: &str) -> Result<RawSpec, AppError> {
     let deserializer = serde_yaml_ng::Deserializer::from_str(yaml);
@@ -25,6 +33,100 @@ pub fn check_spec_version(version_str: &str) -> Result<Version, AppError> {
         )));
     }
     Ok(parsed)
+}
+
+pub fn load_and_validate_local_spec(
+    path: &Path,
+    root: &Path,
+    cli_vars: &[VarAssignment],
+) -> Result<ResolvedSpecGraph, AppError> {
+    let graph = load_local_spec(path)?;
+    let builtins = default_builtin_vars(root);
+    let ctx = VarContext::from_graph_and_overrides(&graph, &builtins, cli_vars);
+
+    let mut interpolated = Vec::with_capacity(graph.specs.len());
+    for loaded in graph.specs {
+        let raw = interpolate_raw_spec(&loaded.raw, &ctx)?;
+        interpolated.push(LoadedSpec {
+            id: loaded.id,
+            origin: loaded.origin,
+            raw,
+        });
+    }
+
+    let resolved = ResolvedSpecGraph { specs: interpolated };
+    validate_graph(&resolved)?;
+    Ok(resolved)
+}
+
+#[must_use]
+pub fn count_phases(graph: &ResolvedSpecGraph) -> usize {
+    graph
+        .specs
+        .iter()
+        .filter_map(|s| s.raw.upgrade.as_ref())
+        .map(|u| u.phases.len())
+        .sum()
+}
+
+#[must_use]
+pub fn format_plan(graph: &ResolvedSpecGraph) -> String {
+    let total_phases = count_phases(graph);
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Execution plan: {} spec(s), {} phase(s)",
+        graph.specs.len(),
+        total_phases
+    );
+
+    let mut phase_index = 0usize;
+    for loaded in &graph.specs {
+        let Some(upgrade) = &loaded.raw.upgrade else {
+            continue;
+        };
+        for phase in &upgrade.phases {
+            phase_index += 1;
+            let _ = write!(out, "  {phase_index}. {}::{}", loaded.id, phase.name);
+            if let Some(msg) = &phase.message {
+                let _ = write!(out, " - {msg}");
+            }
+            let _ = write!(
+                out,
+                " [pre:{}, pkgs:{}, actions:{}, post:{}]",
+                phase.preinstall.len(),
+                phase.packages.len(),
+                phase.actions.len(),
+                phase.postinstall.len()
+            );
+            if phase.reboot {
+                let _ = write!(out, " (reboot)");
+            }
+            out.push('\n');
+        }
+    }
+
+    let finalize_count = graph.specs.iter().filter(|s| s.raw.finalize.is_some()).count();
+    if finalize_count > 0 {
+        let _ = writeln!(out, "Finalization sections: {finalize_count}");
+    }
+
+    out
+}
+
+fn default_builtin_vars(root: &Path) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    let bin = std::env::current_exe()
+        .ok()
+        .map_or_else(|| "archupgrade".to_owned(), |p| p.display().to_string());
+    map.insert("archupgrade_bin".to_owned(), bin);
+    map.insert("arch".to_owned(), std::env::consts::ARCH.to_owned());
+    map.insert("root".to_owned(), root.display().to_string());
+    map.insert("distro".to_owned(), "unknown".to_owned());
+    map.insert("distro_like".to_owned(), "unknown".to_owned());
+    map.insert("pacman_bin".to_owned(), "pacman".to_owned());
+    map.insert("aur_bin".to_owned(), "paru".to_owned());
+    map
 }
 
 #[cfg(test)]

@@ -3,10 +3,13 @@ pub mod error;
 pub mod logging;
 pub mod spec;
 
+use std::path::Path;
+
 use tracing::info;
 
 use crate::cli::{Cli, Command};
 use crate::error::AppError;
+use crate::spec::{count_phases, format_plan, load_and_validate_local_spec};
 
 #[must_use]
 pub const fn version() -> &'static str {
@@ -23,8 +26,20 @@ pub fn run(cli: Cli) -> Result<(), AppError> {
 
     match cli.command {
         Command::Apply { spec } => Err(AppError::NotImplemented(format!("apply {spec}"))),
-        Command::Validate { spec } => Err(AppError::NotImplemented(format!("validate {spec}"))),
-        Command::Plan { spec } => Err(AppError::NotImplemented(format!("plan {spec}"))),
+        Command::Validate { spec } => {
+            let graph = load_and_validate_local_spec(Path::new(&spec), &cli.global.root, &cli.global.vars)?;
+            println!(
+                "Valid specification: {} spec(s), {} phase(s)",
+                graph.specs.len(),
+                count_phases(&graph)
+            );
+            Ok(())
+        }
+        Command::Plan { spec } => {
+            let graph = load_and_validate_local_spec(Path::new(&spec), &cli.global.root, &cli.global.vars)?;
+            print!("{}", format_plan(&graph));
+            Ok(())
+        }
         Command::Status => Err(AppError::NotImplemented("status".to_owned())),
         Command::Download(_) => Err(AppError::NotImplemented("download".to_owned())),
         Command::Ini(_) => Err(AppError::NotImplemented("ini".to_owned())),
