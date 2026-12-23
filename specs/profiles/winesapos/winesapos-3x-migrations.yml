@@ -68,26 +68,29 @@ upgrade:
             ignore_missing: true
         - when:
             package_installed: "clang-libs"
-          package_replace:
-            remove:
+          set_flag: "install_clang"
+        - when:
+            flag: "install_clang"
+          package_remove:
+            packages:
               - "clang"
               - "clang-libs"
-            remove_nodeps: 1
-            remove_nosave: false
-            install_backend: pacman
-            install:
-              - "clang"
-              - "lib32-clang"
+            recursive: false
+            nosave: false
+            nodeps: 1
+            ignore_missing: true
         - when:
             package_installed: "pipewire-media-session"
-          package_replace:
-            remove:
+          set_flag: "install_wireplumber"
+        - when:
+            flag: "install_wireplumber"
+          package_remove:
+            packages:
               - "pipewire-media-session"
-            remove_nodeps: 1
-            remove_nosave: false
-            install_backend: pacman
-            install:
-              - "wireplumber"
+            recursive: false
+            nosave: false
+            nodeps: 1
+            ignore_missing: true
         - when:
             file_exists: "/etc/default/grub"
           ini_edit:
@@ -122,14 +125,16 @@ upgrade:
             all:
               - package_installed: "game-devices-udev"
               - package_installed: "steam-manjaro"
-          package_replace:
-            remove:
+          set_flag: "install_steam"
+        - when:
+            flag: "install_steam"
+          package_remove:
+            packages:
               - "steam-manjaro"
-            remove_nodeps: 2
-            remove_nosave: true
-            install_backend: pacman
-            install:
-              - "steam"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - file_remove:
             - "/home/{{user}}/.local/share/Steam/package/beta"
         - text_edit:
@@ -192,17 +197,18 @@ upgrade:
             ignore_missing: true
         - when:
             package_installed: "mangohud-common"
-          package_replace:
-            remove:
+          set_flag: "install_mangohud"
+        - when:
+            package_installed: "mangohud-common"
+          package_remove:
+            packages:
               - "mangohud-common"
               - "mangohud"
               - "lib32-mangohud"
-            remove_nodeps: 2
-            remove_nosave: true
-            install_backend: pacman
-            install:
-              - "mangohud"
-              - "lib32-mangohud"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - when:
             package_installed:
               regex: "^electron[0-9]+"
@@ -230,18 +236,6 @@ upgrade:
             recursive: true
             nosave: true
             ignore_missing: true
-        - package_install:
-            backend: pacman
-            packages:
-              - "cifs-utils"
-              - "nfs-utils"
-              - "erofs-utils"
-              - "f2fs-tools"
-              - "mtools"
-              - "fprintd"
-              - "jfsutils"
-            needed: true
-            ask_replace: true
         - when:
             all:
               - package_installed: "lightdm"

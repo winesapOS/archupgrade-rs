@@ -109,6 +109,164 @@ upgrade:
         - fix_pacman_permissions:
             enabled: true
 
+    - name: "winesapos-post-upgrade-packages"
+      message: "Installing winesapOS replacement and feature packages after full system upgrade..."
+      actions:
+        - when:
+            flag: "install_clang"
+          package_install:
+            backend: pacman
+            packages:
+              - "clang"
+              - "lib32-clang"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_wireplumber"
+          package_install:
+            backend: pacman
+            packages:
+              - "wireplumber"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_steam"
+          package_install:
+            backend: pacman
+            packages:
+              - "steam"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_firefox_esr"
+          package_install:
+            backend: pacman
+            packages:
+              - "firefox-esr"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_opencl_mesa"
+          package_install:
+            backend: pacman
+            packages:
+              - "opencl-mesa"
+              - "lib32-opencl-mesa"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_purpose"
+          package_install:
+            backend: pacman
+            packages:
+              - "purpose"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_mangohud"
+          package_install:
+            backend: pacman
+            packages:
+              - "mangohud"
+              - "lib32-mangohud"
+            needed: true
+            ask_replace: true
+        - package_install:
+            backend: pacman
+            packages:
+              - "cifs-utils"
+              - "nfs-utils"
+              - "erofs-utils"
+              - "f2fs-tools"
+              - "mtools"
+              - "fprintd"
+              - "jfsutils"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "bcachefs-tools"
+          package_install:
+            backend: pacman
+            packages:
+              - "bcachefs-tools"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "glusterfs"
+          package_install:
+            backend: pacman
+            packages:
+              - "glusterfs"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "modem-manager-gui"
+          package_install:
+            backend: pacman
+            packages:
+              - "modem-manager-gui"
+              - "usb_modeswitch"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "cups-pdf"
+          package_install:
+            backend: pacman
+            packages:
+              - "cups-pdf"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "pipewire"
+          package_install:
+            backend: pacman
+            packages:
+              - "pipewire"
+            needed: true
+            ask_replace: true
+        - when:
+            all:
+              - var:
+                  name: "image_type"
+                  neq: "minimal"
+              - package_not_installed: "distrobox"
+          package_install:
+            backend: pacman
+            packages:
+              - "distrobox"
+              - "podman"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "plasma-login-manager"
+          shell:
+            command: |
+              set -e
+              raw="https://raw.githubusercontent.com/winesapOS/winesapOS/main/rootfs"
+              if "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 plasma-login-manager; then
+                mkdir -p /etc/plasmalogin.conf.d/ /var/lib/AccountsService/icons/
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /usr/bin/winesapos-plasmalogin-health-check.sh \
+                  "${raw}/usr/bin/winesapos-plasmalogin-health-check.sh"
+                chmod +x /usr/bin/winesapos-plasmalogin-health-check.sh
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /usr/lib/systemd/system/winesapos-plasmalogin-health-check.service \
+                  "${raw}/usr/lib/systemd/system/winesapos-plasmalogin-health-check.service"
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /var/lib/AccountsService/icons/winesap \
+                  "${raw}/var/lib/AccountsService/icons/winesap"
+              fi
+            ignore_errors: true
+        - when:
+            package_installed: "plasma-login-manager"
+          ini_edit:
+            path: "/etc/plasmalogin.conf.d/uid.conf"
+            ops:
+              - set_key:
+                  section: "Users"
+                  key: "MaximumUid"
+                  value: "2999"
+
     - name: "winesapos-post-upgrade-cleanup"
       message: "Cleaning obsolete Plasma 5/AUR packages, orphans, and upgrading Flatpak/AUR..."
       actions:
@@ -179,6 +337,14 @@ upgrade:
         - aur_upgrade:
             retry_overwrite_glob: "*"
             user: "{{user}}"
+        - when:
+            flag: "install_steamtinkerlaunch_git"
+          package_install:
+            backend: aur
+            packages:
+              - "steamtinkerlaunch-git"
+            needed: true
+            ask_replace: true
         - when:
             flag: "reinstall_fatx"
           package_install:

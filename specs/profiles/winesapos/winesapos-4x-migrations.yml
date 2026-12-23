@@ -7,12 +7,16 @@ upgrade:
       actions:
         - when:
             package_installed: "firefox-esr-bin"
-          package_replace:
-            remove:
+          set_flag: "install_firefox_esr"
+        - when:
+            flag: "install_firefox_esr"
+          package_remove:
+            packages:
               - "firefox-esr-bin"
-            install_backend: pacman
-            install:
-              - "firefox-esr"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - when:
             package_installed: "goverlay"
           package_remove:
@@ -37,24 +41,29 @@ upgrade:
             all:
               - package_installed: "mesa"
               - package_installed: "opencl-mesa-steamos"
-          package_replace:
-            remove:
+          set_flag: "install_opencl_mesa"
+        - when:
+            flag: "install_opencl_mesa"
+          package_remove:
+            packages:
               - "opencl-mesa-steamos"
               - "lib32-opencl-mesa-steamos"
-            install_backend: pacman
-            install:
-              - "opencl-mesa"
-              - "lib32-opencl-mesa"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - when:
             package_installed: "purpose5"
-          package_replace:
-            remove:
+          set_flag: "install_purpose"
+        - when:
+            flag: "install_purpose"
+          package_remove:
+            packages:
               - "purpose5"
-            remove_nodeps: 2
-            remove_nosave: true
-            install_backend: pacman
-            install:
-              - "purpose"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - text_edit:
             path: "/etc/gai.conf"
             op: write_if_not_matching
@@ -112,12 +121,15 @@ upgrade:
             replacement: 'GRUB_CMDLINE_LINUX="mem_sleep_default=deep '
         - when:
             package_installed: "steamtinkerlaunch"
-          package_replace:
-            remove:
+          set_flag: "install_steamtinkerlaunch_git"
+        - when:
+            flag: "install_steamtinkerlaunch_git"
+          package_remove:
+            packages:
               - "steamtinkerlaunch"
-            install_backend: aur
-            install:
-              - "steamtinkerlaunch-git"
+            recursive: true
+            nosave: true
+            ignore_missing: true
         - when:
             package_installed: "linux-firmware-asus"
           package_remove:
@@ -199,49 +211,17 @@ upgrade:
             - "/home/{{user}}/Desktop/appimagepool.desktop"
         - when:
             package_installed: "mangohud-git"
-          package_replace:
-            remove:
+          set_flag: "install_mangohud"
+        - when:
+            package_installed: "mangohud-git"
+          package_remove:
+            packages:
               - "mangohud-git"
               - "lib32-mangohud-git"
-            remove_nodeps: 2
-            remove_nosave: true
-            install_backend: pacman
-            install:
-              - "mangohud"
-              - "lib32-mangohud"
-        - when:
-            package_not_installed: "bcachefs-tools"
-          package_install:
-            backend: pacman
-            packages:
-              - "bcachefs-tools"
-            needed: true
-            ask_replace: true
-        - when:
-            package_not_installed: "glusterfs"
-          package_install:
-            backend: pacman
-            packages:
-              - "glusterfs"
-            needed: true
-            ask_replace: true
-        - when:
-            package_not_installed: "modem-manager-gui"
-          package_install:
-            backend: pacman
-            packages:
-              - "modem-manager-gui"
-              - "usb_modeswitch"
-            needed: true
-            ask_replace: true
-        - when:
-            package_not_installed: "cups-pdf"
-          package_install:
-            backend: pacman
-            packages:
-              - "cups-pdf"
-            needed: true
-            ask_replace: true
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
         - when:
             package_not_installed:
               regex: "^tesseract-data-"
@@ -252,51 +232,3 @@ upgrade:
               - "tesseract-data-osd"
             needed: true
             ask_replace: true
-        - when:
-            package_not_installed: "pipewire"
-          package_install:
-            backend: pacman
-            packages:
-              - "pipewire"
-            needed: true
-            ask_replace: true
-        - when:
-            var:
-              name: "image_type"
-              neq: "minimal"
-          package_install:
-            backend: pacman
-            packages:
-              - "distrobox"
-              - "podman"
-            needed: true
-            ask_replace: true
-        - when:
-            package_not_installed: "plasma-login-manager"
-          shell:
-            command: |
-              set -e
-              raw="https://raw.githubusercontent.com/winesapOS/winesapOS/main/rootfs"
-              if "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 plasma-login-manager; then
-                mkdir -p /etc/plasmalogin.conf.d/ /var/lib/AccountsService/icons/
-                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
-                  -o /usr/bin/winesapos-plasmalogin-health-check.sh \
-                  "${raw}/usr/bin/winesapos-plasmalogin-health-check.sh"
-                chmod +x /usr/bin/winesapos-plasmalogin-health-check.sh
-                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
-                  -o /usr/lib/systemd/system/winesapos-plasmalogin-health-check.service \
-                  "${raw}/usr/lib/systemd/system/winesapos-plasmalogin-health-check.service"
-                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
-                  -o /var/lib/AccountsService/icons/winesap \
-                  "${raw}/var/lib/AccountsService/icons/winesap"
-              fi
-            ignore_errors: true
-        - when:
-            package_installed: "plasma-login-manager"
-          ini_edit:
-            path: "/etc/plasmalogin.conf.d/uid.conf"
-            ops:
-              - set_key:
-                  section: "Users"
-                  key: "MaximumUid"
-                  value: "2999"
