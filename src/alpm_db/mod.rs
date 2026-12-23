@@ -23,6 +23,7 @@ pub enum InstallReason {
 pub struct InstalledPackage {
     pub name: String,
     pub version: String,
+    pub groups: Vec<String>,
     pub provides: Vec<String>,
     pub depends: Vec<String>,
     pub reason: InstallReason,
@@ -98,6 +99,11 @@ impl LocalAlpmDb {
     }
 
     #[must_use]
+    pub fn has_group(&self, group: &str) -> bool {
+        self.packages.values().any(|pkg| pkg.groups.iter().any(|g| g == group))
+    }
+
+    #[must_use]
     pub fn any_matching_regex(&self, regex: &Regex) -> bool {
         self.packages.keys().any(|name| regex.is_match(name))
     }
@@ -128,6 +134,7 @@ impl LocalAlpmDb {
 pub fn parse_desc(content: &str) -> Option<InstalledPackage> {
     let mut name: Option<String> = None;
     let mut version: Option<String> = None;
+    let mut groups = Vec::new();
     let mut provides = Vec::new();
     let mut depends = Vec::new();
     let mut reason = InstallReason::Explicit;
@@ -146,6 +153,7 @@ pub fn parse_desc(content: &str) -> Option<InstalledPackage> {
         match section {
             "NAME" => name = Some(line.to_owned()),
             "VERSION" => version = Some(line.to_owned()),
+            "GROUPS" => groups.push(line.to_owned()),
             "PROVIDES" => provides.push(line.to_owned()),
             "DEPENDS" => depends.push(line.to_owned()),
             "REASON" if line == "1" => reason = InstallReason::Dependency,
@@ -156,6 +164,7 @@ pub fn parse_desc(content: &str) -> Option<InstalledPackage> {
     Some(InstalledPackage {
         name: name?,
         version: version?,
+        groups,
         provides,
         depends,
         reason,

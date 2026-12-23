@@ -8,6 +8,7 @@ use tracing::{info, warn};
 
 use crate::actions::file::lookup_gid;
 use crate::actions::ini::write_file_atomic;
+use crate::alpm_db::LocalAlpmDb;
 use crate::backends::{
     CommandResult, CommandRunner, CommandSpec, InstallOptions, PackageBackend, PendingUpdates, RemoveOptions,
     UpgradeOptions,
@@ -329,26 +330,10 @@ impl<'a> PacmanBackend<'a> {
     pub(crate) fn run_checked(&self, args: &[String]) -> Result<CommandResult, AppError> {
         let res = self.run_raw(args)?;
         if !res.success() {
-            let mut detail = res.stderr.trim().to_owned();
-            let stdout_tail: Vec<&str> = res
-                .stdout
-                .lines()
-                .map(str::trim_end)
-                .filter(|line| !line.is_empty())
-                .rev()
-                .take(20)
-                .collect();
-            if !stdout_tail.is_empty() {
-                let tail: String = stdout_tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-                if !detail.is_empty() {
-                    detail.push('\n');
-                }
-                detail.push_str(&tail);
-            }
             return Err(AppError::CommandFailed {
                 program: format!("{} {}", self.pacman_bin.display(), args.join(" ")),
                 exit_code: res.exit_code,
-                stderr: detail,
+                stderr: format_command_failure_detail(&res),
             });
         }
         Ok(res)
@@ -387,6 +372,25 @@ impl PackageBackend for PacmanBackend<'_> {
         if packages.is_empty() {
             return Ok(());
         }
+        let targets: Vec<String> = if opts.ignore_missing {
+            let local_db_dir = resolve_rooted_path(&self.root, "/var/lib/pacman/local");
+            if local_db_dir.is_dir() {
+                let db = LocalAlpmDb::load_from_local_dir(&local_db_dir)?;
+                packages
+                    .iter()
+                    .filter(|pkg| db.is_installed(pkg) || db.has_group(pkg))
+                    .cloned()
+                    .collect()
+            } else {
+                packages.to_vec()
+            }
+        } else {
+            packages.to_vec()
+        };
+        if targets.is_empty() {
+            return Ok(());
+        }
+
         let mut args = self.root_args();
         args.push("-R".to_owned());
         args.push("--noconfirm".to_owned());
@@ -401,7 +405,7 @@ impl PackageBackend for PacmanBackend<'_> {
             2.. => args.push("-dd".to_owned()),
             _ => {}
         }
-        args.extend(packages.iter().cloned());
+        args.extend(targets);
 
         let res = self.run_raw(&args)?;
         if !res.success() {
@@ -411,7 +415,7 @@ impl PackageBackend for PacmanBackend<'_> {
             return Err(AppError::CommandFailed {
                 program: format!("{} {}", self.pacman_bin.display(), args.join(" ")),
                 exit_code: res.exit_code,
-                stderr: res.stderr.trim().to_owned(),
+                stderr: format_command_failure_detail(&res),
             });
         }
         Ok(())
@@ -451,6 +455,26 @@ impl PackageBackend for PacmanBackend<'_> {
             .collect();
         Ok(PendingUpdates { packages })
     }
+}
+
+fn format_command_failure_detail(res: &CommandResult) -> String {
+    let mut detail = res.stderr.trim().to_owned();
+    let stdout_tail: Vec<&str> = res
+        .stdout
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .rev()
+        .take(20)
+        .collect();
+    if !stdout_tail.is_empty() {
+        let tail: String = stdout_tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(&tail);
+    }
+    detail
 }
 
 fn is_pending_package_url(line: &str) -> bool {
@@ -775,5 +799,71 @@ mod tests {
         assert_eq!(calls[0].args, vec!["--populate", "archlinux"]);
         assert_eq!(calls[1].args, vec!["--init"]);
         assert_eq!(calls[2].args, vec!["--populate", "archlinux"]);
+    }
+
+    #[test]
+    fn remove_with_ignore_missing_filters_to_installed_packages_and_groups() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("archupgrade-pacman-rm-{}-{id}", std::process::id()));
+        let local_dir = root_path.join("var/lib/pacman/local");
+        fs::create_dir_all(local_dir.join("pipewire-0.3.50-1")).expect("mkdir pipewire");
+        fs::create_dir_all(local_dir.join("lib32-pipewire-0.3.50-1")).expect("mkdir lib32-pipewire");
+        fs::write(
+            local_dir.join("pipewire-0.3.50-1/desc"),
+            "%NAME%\npipewire\n\n%VERSION%\n0.3.50-1\n\n%GROUPS%\naudio-grp\n",
+        )
+        .expect("write pipewire desc");
+        fs::write(
+            local_dir.join("lib32-pipewire-0.3.50-1/desc"),
+            "%NAME%\nlib32-pipewire\n\n%VERSION%\n0.3.50-1\n",
+        )
+        .expect("write lib32-pipewire desc");
+
+        let runner = ScriptedRunner::with_responses(vec![ScriptedRunner::ok_result("")]);
+        let backend = PacmanBackend::new(&runner, "/usr/bin/pacman-static", &root_path);
+        let opts = RemoveOptions {
+            recursive: false,
+            nosave: true,
+            nodeps: 2,
+            ignore_missing: true,
+        };
+
+        backend
+            .remove(
+                &[
+                    "pipewire".into(),
+                    "pipewire-audio".into(),
+                    "lib32-pipewire".into(),
+                    "audio-grp".into(),
+                ],
+                &opts,
+            )
+            .expect("filtered remove ok");
+
+        backend
+            .remove(&["nonexistent-a".into(), "nonexistent-b".into()], &opts)
+            .expect("all-missing remove skips pacman");
+
+        let calls = runner.calls.lock().expect("lock");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            calls[0].args,
+            vec![
+                "--root",
+                &root_path.display().to_string(),
+                "-R",
+                "--noconfirm",
+                "-n",
+                "-dd",
+                "pipewire",
+                "lib32-pipewire",
+                "audio-grp",
+            ]
+        );
+        let _ = fs::remove_dir_all(&root_path);
     }
 }
