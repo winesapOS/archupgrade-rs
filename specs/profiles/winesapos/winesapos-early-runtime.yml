@@ -1,0 +1,80 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "winesapos-early-runtime"
+      message: "Upgrading glibc, gcc-libs split, OpenSSL, GnuPG, and core runtime packages..."
+      actions:
+        - shell:
+            command: |
+              set -e
+              if [ ! -x /usr/bin/pacman-static ]; then
+                "${ARCHUPGRADE_PACMAN}" --noconfirm -S pacman-static || true
+              fi
+              if [ ! -x /usr/bin/paru-static ]; then
+                "${ARCHUPGRADE_PACMAN}" --noconfirm -S paru-static || true
+              fi
+            ignore_errors: true
+        - shell:
+            command: |
+              set -e
+              pkgs="glibc"
+              for pkg in lib32-glibc glibc-locales; do
+                if "${ARCHUPGRADE_PACMAN}" -Q "${pkg}" >/dev/null 2>&1; then
+                  pkgs="${pkgs} ${pkg}"
+                fi
+              done
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs}
+            ignore_errors: false
+        - shell:
+            command: |
+              set -e
+              pkgs="gcc-libs libgcc libstdc++"
+              for pkg in gcc gcc-ada gcc-d gcc-fortran gcc-go gcc-m2 gcc-objc gcc-rust \
+                lib32-gcc-libs libgccjit lto-dump; do
+                if "${ARCHUPGRADE_PACMAN}" -Q "${pkg}" >/dev/null 2>&1; then
+                  pkgs="${pkgs} ${pkg}"
+                fi
+              done
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs}
+            ignore_errors: false
+        - when:
+            package_not_installed: "ostree"
+          package_install:
+            backend: pacman
+            packages:
+              - "gnupg"
+              - "gpgme"
+              - "libassuan"
+              - "pinentry"
+            needed: true
+            ask_replace: true
+        - shell:
+            command: |
+              set -e
+              pkgs="openssl sudo libldap libsasl krb5 curl kmod"
+              if "${ARCHUPGRADE_PACMAN}" -Q openssl 2>/dev/null | grep -q "^openssl 3\."; then
+                pkgs="${pkgs} openssl-3"
+              fi
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs}
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 coreutils git
+            ignore_errors: false
+        - when:
+            package_not_installed: "kdialog"
+          shell:
+            command: |
+              set -e
+              pkgs="kdialog"
+              for pkg in kauth kcoreaddons kwindowsystem; do
+                if "${ARCHUPGRADE_PACMAN}" -Q "${pkg}" >/dev/null 2>&1; then
+                  pkgs="${pkgs} ${pkg}"
+                fi
+              done
+              if ! "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs}; then
+                "${ARCHUPGRADE_PACMAN}" -R -n --nodeps --nodeps --noconfirm gpgme pinentry || true
+                "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs} gnupg || true
+              fi
+              if "${ARCHUPGRADE_PACMAN}" -Q kdialog >/dev/null 2>&1; then
+                "${ARCHUPGRADE_PACMAN}" -D --asexplicit kdialog || true
+              fi
+            ignore_errors: true

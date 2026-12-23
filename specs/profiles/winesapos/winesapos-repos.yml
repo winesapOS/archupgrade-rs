@@ -1,0 +1,238 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "winesapos-compat-symlinks"
+      message: "Ensuring winesapOS compatibility symlinks and logging directory..."
+      actions:
+        - shell:
+            command: |
+              set -e
+              if [ ! -e /var/winesapos ]; then
+                if [ "${WINESAPOS_USER_NAME:-{{user}}}" = "stick" ] && [ ! -e /etc/winesapos ]; then
+                  ln -s /etc/mac-linux-gaming-stick /etc/winesapos
+                fi
+                mkdir -p /etc/winesapos
+                ln -s /etc/winesapos /var/winesapos
+              fi
+            ignore_errors: true
+
+    - name: "winesapos-repos-and-keyrings"
+      message: "Configuring winesapOS, Arch, SteamOS, Chaotic AUR, and T2 repositories..."
+      actions:
+        - when:
+            service_active: "packagekit"
+          systemd:
+            action: stop_and_mask
+            units:
+              - "packagekit"
+            ignore_missing: true
+        - symlink:
+            target: "/usr/bin/sha512sum"
+            link: "/usr/bin/sha512"
+            force: true
+        - ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - delete_key:
+                  section: "options"
+                  key: "XferCommand"
+              - delete_key:
+                  section: "options"
+                  key: "SyncFirst"
+              - delete_section: "community"
+              - delete_section: "community-testing"
+              - delete_section: "community-staging"
+              - rename_section:
+                  from: "holo"
+                  to: "holo-rel"
+              - rename_section:
+                  from: "jupiter"
+                  to: "jupiter-rel"
+              - set_key:
+                  section: "core"
+                  key: "SigLevel"
+                  value: "Never"
+              - delete_key:
+                  section: "winesapos"
+                  key: "SigLevel"
+        - when:
+            not:
+              all:
+                - package_version:
+                    name: "pacman"
+                    op: ">="
+                    version: "6.1.0"
+                - package_version:
+                    name: "pacman"
+                    op: "<"
+                    version: "6.1.1"
+          ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - set_key:
+                  section: "options"
+                  key: "XferCommand"
+                  value: "{{archupgrade_bin}} download --connect-timeout 60 --retry 10 --retry-delay 5 -o %o %u"
+        - keyring_refresh:
+            reinit_gnupg: true
+            recv_keys:
+              - "1805E886BECCCEA99EDF55F081CA29E4A4B01239"
+              - "3056513887B78AEB"
+              - "D6C9442437365605"
+            lsign_keys:
+              - "1805E886BECCCEA99EDF55F081CA29E4A4B01239"
+              - "3056513887B78AEB"
+              - "D6C9442437365605"
+            populate: []
+        - shell:
+            command: |
+              set -e
+              "${ARCHUPGRADE_BIN}" download --retry 10 --retry-delay 5 \
+                -o /var/cache/archupgrade/chaotic-keyring.pkg.tar.zst \
+                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-keyring.pkg.tar.zst"
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -U /var/cache/archupgrade/chaotic-keyring.pkg.tar.zst
+              "${ARCHUPGRADE_BIN}" download --retry 10 --retry-delay 5 \
+                -o /var/cache/archupgrade/chaotic-mirrorlist.pkg.tar.zst \
+                "https://cdn-mirror.chaotic.cx/chaotic-aur/chaotic-mirrorlist.pkg.tar.zst"
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -U /var/cache/archupgrade/chaotic-mirrorlist.pkg.tar.zst
+              rm -f /var/cache/archupgrade/chaotic-*.pkg.tar.zst
+            ignore_errors: false
+        - ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - delete_section: "winesapos"
+              - delete_section: "winesapos-rolling"
+              - delete_section: "winesapos-testing"
+              - ensure_section:
+                  section: "winesapos-rolling"
+                  before: "core"
+              - set_key:
+                  section: "winesapos-rolling"
+                  key: "Server"
+                  value: "https://winesapos.lukeshort.cloud/repo/$repo/$arch"
+              - delete_key:
+                  section: "core"
+                  key: "Server"
+              - set_key:
+                  section: "core"
+                  key: "Include"
+                  value: "/etc/pacman.d/mirrorlist"
+              - delete_key:
+                  section: "extra"
+                  key: "Server"
+              - set_key:
+                  section: "extra"
+                  key: "Include"
+                  value: "/etc/pacman.d/mirrorlist"
+              - delete_key:
+                  section: "multilib"
+                  key: "Server"
+              - set_key:
+                  section: "multilib"
+                  key: "Include"
+                  value: "/etc/pacman.d/mirrorlist"
+              - delete_section: "jupiter"
+              - delete_section: "holo"
+              - delete_section: "jupiter-rel"
+              - delete_section: "holo-rel"
+              - delete_section: "arch-mact2"
+              - delete_section: "Redecorating-t2"
+              - ensure_section:
+                  section: "arch-mact2"
+              - set_key:
+                  section: "arch-mact2"
+                  key: "Include"
+                  value: "/etc/pacman.d/arch-mact2-mirrorlist"
+              - set_key:
+                  section: "arch-mact2"
+                  key: "SigLevel"
+                  value: "Never"
+              - ensure_section:
+                  section: "Redecorating-t2"
+              - set_key:
+                  section: "Redecorating-t2"
+                  key: "Server"
+                  value: "https://github.com/Redecorating/archlinux-t2-packages/releases/download/packages"
+              - set_key:
+                  section: "Redecorating-t2"
+                  key: "SigLevel"
+                  value: "Never"
+        - when:
+            distro: "steamos"
+          ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - ensure_section:
+                  section: "jupiter-rel"
+              - set_key:
+                  section: "jupiter-rel"
+                  key: "Server"
+                  value: "https://steamdeck-packages.steamos.cloud/archlinux-mirror/$repo/os/$arch"
+              - set_key:
+                  section: "jupiter-rel"
+                  key: "SigLevel"
+                  value: "Never"
+              - ensure_section:
+                  section: "holo-rel"
+              - set_key:
+                  section: "holo-rel"
+                  key: "Server"
+                  value: "https://steamdeck-packages.steamos.cloud/archlinux-mirror/$repo/os/$arch"
+              - set_key:
+                  section: "holo-rel"
+                  key: "SigLevel"
+                  value: "Never"
+        - when:
+            all:
+              - package_installed: "chaotic-keyring"
+              - package_installed: "chaotic-mirrorlist"
+          ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - ensure_section:
+                  section: "chaotic-aur"
+              - set_key:
+                  section: "chaotic-aur"
+                  key: "Include"
+                  value: "/etc/pacman.d/chaotic-mirrorlist"
+              - set_key:
+                  section: "chaotic-aur"
+                  key: "SigLevel"
+                  value: "Optional TrustedOnly"
+        - shell:
+            command: |
+              set -e
+              url="https://raw.githubusercontent.com/NoaHimesaka1873/arch-mact2-PKGBUILDs"
+              url="${url}/refs/heads/senpai/arch-mact2-mirrorlist/arch-mact2-mirrorlist"
+              "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                -o /etc/pacman.d/arch-mact2-mirrorlist "${url}"
+            ignore_errors: false
+        - refresh_mirrors:
+            only_on_sync_failure: false
+        - pacman_repair:
+            only_if_corrupt: false
+        - when:
+            distro: "manjaro"
+          package_install:
+            backend: pacman
+            packages:
+              - "archlinux-keyring"
+              - "manjaro-keyring"
+            needed: false
+            ask_replace: true
+        - when:
+            not:
+              distro: "manjaro"
+          package_install:
+            backend: pacman
+            packages:
+              - "archlinux-keyring"
+            needed: false
+            ask_replace: true
+        - ini_edit:
+            path: "/etc/pacman.conf"
+            ops:
+              - delete_key:
+                  section: "core"
+                  key: "SigLevel"

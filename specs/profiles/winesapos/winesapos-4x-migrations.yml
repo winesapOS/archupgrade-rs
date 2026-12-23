@@ -1,0 +1,264 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "winesapos-4x-migrations"
+      message: "Applying winesapOS 4.0 through 4.7 migrations..."
+      actions:
+        - when:
+            package_installed: "firefox-esr-bin"
+          package_replace:
+            remove:
+              - "firefox-esr-bin"
+            install_backend: pacman
+            install:
+              - "firefox-esr"
+        - when:
+            package_installed: "goverlay"
+          package_remove:
+            packages:
+              - "goverlay"
+              - "pascube"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            package_installed: "bcachefs-tools-git"
+          package_remove:
+            packages:
+              - "linux-bcachefs-git"
+              - "linux-bcachefs-git-headers"
+              - "bcachefs-tools-git"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            all:
+              - package_installed: "mesa"
+              - package_installed: "opencl-mesa-steamos"
+          package_replace:
+            remove:
+              - "opencl-mesa-steamos"
+              - "lib32-opencl-mesa-steamos"
+            install_backend: pacman
+            install:
+              - "opencl-mesa"
+              - "lib32-opencl-mesa"
+        - when:
+            package_installed: "purpose5"
+          package_replace:
+            remove:
+              - "purpose5"
+            remove_nodeps: 2
+            remove_nosave: true
+            install_backend: pacman
+            install:
+              - "purpose"
+        - text_edit:
+            path: "/etc/gai.conf"
+            op: write_if_not_matching
+            pattern: "^precedence ::ffff:0:0/96  100$"
+            regex: true
+            content: |
+              label  ::1/128       0
+              label  ::/0          1
+              label  2002::/16     2
+              label ::/96          3
+              label ::ffff:0:0/96  4
+              precedence  ::1/128       50
+              precedence  ::/0          40
+              precedence  2002::/16     30
+              precedence ::/96          20
+              precedence ::ffff:0:0/96  100
+        - file_write:
+            path: "/usr/lib/sysctl.d/50-winesapos-open-files.conf"
+            content: |
+              vm.max_map_count=16777216
+              fs.file-max=524288
+        - file_write:
+            path: "/usr/lib/systemd/user.conf.d/20-file-limits.conf"
+            content: |
+              [Manager]
+              DefaultLimitNOFILE=524288
+        - file_write:
+            path: "/etc/udev/rules.d/60-winesapos-io-schedulers.rules"
+            content: |
+              # Serial drives and SD cards.
+              ACTION=="add|change", KERNEL=="sd[a-z]*|mmcblk[0-9]*", ATTR{queue/scheduler}="bfq"
+
+              # NVMe drives.
+              ACTION=="add|change", KERNEL=="nvme[0-9]*", ATTR{queue/scheduler}="kyber"
+        - when:
+            package_not_installed: "packagekit-qt6"
+          package_remove:
+            packages:
+              - "packagekit-qt5"
+              - "plasma-wayland-session"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            all:
+              - file_exists: "/etc/default/grub"
+              - file_not_contains:
+                  path: "/etc/default/grub"
+                  pattern: "mem_sleep_default=deep"
+                  regex: false
+          text_edit:
+            path: "/etc/default/grub"
+            op: replace_regex
+            pattern: 'GRUB_CMDLINE_LINUX="'
+            replacement: 'GRUB_CMDLINE_LINUX="mem_sleep_default=deep '
+        - when:
+            package_installed: "steamtinkerlaunch"
+          package_replace:
+            remove:
+              - "steamtinkerlaunch"
+            install_backend: aur
+            install:
+              - "steamtinkerlaunch-git"
+        - when:
+            package_installed: "linux-firmware-asus"
+          package_remove:
+            packages:
+              - "linux-firmware-asus"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            package_not_installed: "linux-firmware-broadcom"
+          package_remove:
+            packages:
+              - "linux-firmware"
+              - "linux-firmware-bnx2x"
+              - "linux-firmware-valve"
+            recursive: false
+            nosave: false
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            package_not_installed: "linux-firmware-broadcom"
+          package_install:
+            backend: pacman
+            packages:
+              - "linux-firmware"
+              - "linux-firmware-broadcom"
+              - "linux-firmware-nvidia"
+              - "linux-firmware-valve"
+            needed: true
+            ask_replace: true
+        - when:
+            file_exists: "/etc/environment"
+          text_edit:
+            path: "/etc/environment"
+            op: remove_lines
+            pattern: "NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1"
+            regex: false
+        - when:
+            file_exists: "/usr/lib/systemd/system/sleep-rfkill.service"
+          systemd:
+            action: disable_now
+            units:
+              - "sleep-rfkill"
+            ignore_missing: true
+        - file_remove:
+            - "/usr/lib/systemd/system/sleep-rfkill.service"
+        - package_remove:
+            packages:
+              - "macbook12-spi-driver-dkms"
+              - "freerdp2"
+              - "mesa-vdpau"
+              - "lib32-mesa-vdpau"
+              - "kdsoap-qt5"
+              - "rest"
+              - "wxgtk3"
+              - "lib32-gst-plugins-base-libs"
+              - "lib32-gstreamer"
+              - "steam-native-runtime"
+              - "steam-native"
+              - "bauh"
+              - "appimagepool-appimage"
+              - "appimagelauncher"
+              - "pascube"
+              - "qemu-block-gluster"
+              - "lib32-libcap"
+              - "lib32-libpcap"
+              - "lib32-libbpf"
+              - "lib32-v4l-utils"
+              - "lib32-audit"
+              - "lib32-gettext"
+              - "dtrx"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - file_remove:
+            - "/home/{{user}}/Desktop/bauh.desktop"
+            - "/home/{{user}}/Desktop/appimagepool.desktop"
+        - when:
+            package_installed: "mangohud-git"
+          package_replace:
+            remove:
+              - "mangohud-git"
+              - "lib32-mangohud-git"
+            remove_nodeps: 2
+            remove_nosave: true
+            install_backend: pacman
+            install:
+              - "mangohud"
+              - "lib32-mangohud"
+        - package_install:
+            backend: pacman
+            packages:
+              - "bcachefs-tools"
+              - "glusterfs"
+              - "modem-manager-gui"
+              - "usb_modeswitch"
+              - "cups-pdf"
+              - "tesseract-data-eng"
+              - "tesseract-data-osd"
+              - "pipewire"
+            needed: true
+            ask_replace: true
+        - when:
+            var:
+              name: "image_type"
+              neq: "minimal"
+          package_install:
+            backend: pacman
+            packages:
+              - "distrobox"
+              - "podman"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "plasma-login-manager"
+          shell:
+            command: |
+              set -e
+              raw="https://raw.githubusercontent.com/winesapOS/winesapOS/main/rootfs"
+              if "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 plasma-login-manager; then
+                mkdir -p /etc/plasmalogin.conf.d/ /var/lib/AccountsService/icons/
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /usr/bin/winesapos-plasmalogin-health-check.sh \
+                  "${raw}/usr/bin/winesapos-plasmalogin-health-check.sh"
+                chmod +x /usr/bin/winesapos-plasmalogin-health-check.sh
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /usr/lib/systemd/system/winesapos-plasmalogin-health-check.service \
+                  "${raw}/usr/lib/systemd/system/winesapos-plasmalogin-health-check.service"
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /var/lib/AccountsService/icons/winesap \
+                  "${raw}/var/lib/AccountsService/icons/winesap"
+              fi
+            ignore_errors: true
+        - when:
+            package_installed: "plasma-login-manager"
+          ini_edit:
+            path: "/etc/plasmalogin.conf.d/uid.conf"
+            ops:
+              - set_key:
+                  section: "Users"
+                  key: "MaximumUid"
+                  value: "2999"

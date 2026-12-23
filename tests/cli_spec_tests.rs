@@ -132,3 +132,64 @@ fn validate_and_plan_all_example_specs() {
         );
     }
 }
+
+#[test]
+fn validate_and_plan_winesapos_profile_specs() {
+    let profile_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("specs/profiles/winesapos");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&profile_dir)
+        .expect("read specs/profiles/winesapos")
+        .filter_map(|e| e.ok().map(|entry| entry.path()))
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("yml"))
+        .collect();
+    paths.sort();
+    assert!(paths.len() >= 6, "expected all winesapos profile specs");
+
+    for path in &paths {
+        let validate = Command::new(bin_path())
+            .args([
+                "--var",
+                "user=winesap",
+                "--var",
+                "image_type=performance",
+                "validate",
+                path.to_str().expect("utf8 path"),
+            ])
+            .output()
+            .expect("validate winesapos spec");
+        assert_eq!(
+            validate.status.code(),
+            Some(i32::from(EXIT_OK)),
+            "failed validating {}: {}",
+            path.display(),
+            String::from_utf8_lossy(&validate.stderr)
+        );
+    }
+
+    let entrypoint = profile_dir.join("winesapos-upgrade.yml");
+    let plan = Command::new(bin_path())
+        .args(["plan", entrypoint.to_str().expect("utf8 path")])
+        .output()
+        .expect("plan winesapos-upgrade.yml");
+    assert_eq!(
+        plan.status.code(),
+        Some(i32::from(EXIT_OK)),
+        "failed planning {}: {}",
+        entrypoint.display(),
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&plan.stdout);
+    let idx_repos = stdout.find("winesapos-repos-and-keyrings").expect("repos phase");
+    let idx_early = stdout.find("winesapos-early-runtime").expect("early runtime phase");
+    let idx_3x = stdout.find("winesapos-3x-migrations").expect("3x migrations phase");
+    let idx_4x = stdout.find("winesapos-4x-migrations").expect("4x migrations phase");
+    let idx_full = stdout
+        .find("winesapos-full-system-upgrade")
+        .expect("full upgrade phase");
+    assert!(idx_repos < idx_early && idx_early < idx_3x && idx_3x < idx_4x && idx_4x < idx_full);
+
+    let stick_plan = Command::new(bin_path())
+        .args(["--var", "user=stick", "plan", entrypoint.to_str().expect("utf8 path")])
+        .output()
+        .expect("plan winesapos-upgrade.yml for stick");
+    assert_eq!(stick_plan.status.code(), Some(i32::from(EXIT_OK)));
+}

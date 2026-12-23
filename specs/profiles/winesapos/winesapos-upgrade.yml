@@ -1,0 +1,51 @@
+version: "1.0.0"
+
+vars:
+  user: "winesap"
+  image_type: "performance"
+
+includes:
+  - "./winesapos-repos.yml"
+  - "./winesapos-early-runtime.yml"
+  - "../../upstream/arch-news-jdk21.yml"
+  - "../../upstream/arch-news-plasma6.yml"
+  - "../../upstream/arch-news-linux-firmware-2025-06.yml"
+  - "./winesapos-3x-migrations.yml"
+  - "./winesapos-4x-migrations.yml"
+  - "./winesapos-system-upgrade.yml"
+
+self_update:
+  enabled: false
+
+preflight:
+  require_root: true
+  required_space: "5GiB"
+  connectivity:
+    enabled: true
+    url: "https://ping.archlinux.org/"
+    expected_body: "This domain is used for connectivity checking"
+    timeout_secs: 15
+    retries: 3
+  tools:
+    pacman_static:
+      prefer: true
+      min_version: "7.0.0"
+    aur:
+      prefer:
+        - "paru-static"
+        - "paru"
+        - "yay"
+      user: "{{user}}"
+
+finalize:
+  shell:
+    - "mkinitcpio -P || true"
+    - "grub-mkconfig -o /boot/grub/grub.cfg || true"
+    - "systemctl unmask packagekit || true"
+  clean_caches: false
+  sync: true
+  verify:
+    pacman_up_to_date: true
+    aur_up_to_date: true
+    connectivity: true
+  reboot: false

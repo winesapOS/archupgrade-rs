@@ -1,0 +1,231 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "winesapos-pre-system-upgrade"
+      message: "Removing conflicting and obsolete packages before full system upgrade..."
+      actions:
+        - when:
+            package_version:
+              name: "fatx"
+              op: "<"
+              version: "1.9"
+          set_flag: "reinstall_fatx"
+        - when:
+            flag: "reinstall_fatx"
+          package_remove:
+            packages:
+              - "fatx"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            package_installed: "gwenview"
+          set_flag: "reinstall_gwenview"
+        - when:
+            flag: "reinstall_gwenview"
+          package_remove:
+            packages:
+              - "gwenview"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            flag: "reinstall_gwenview"
+          package_remove:
+            packages:
+              - "baloo5"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - package_remove:
+            packages:
+              - "replay-sorcery"
+              - "replay-sorcery-git"
+              - "cheese"
+              - "clutter-gst"
+              - "clutter-gtk"
+              - "glew1.10"
+              - "lib32-glew1.10"
+              - "gnome-bluetooth"
+              - "blueberry"
+              - "gtk2"
+              - "lib32-gtk2"
+              - "libgcrypt15"
+              - "lib32-libgcrypt15"
+              - "lib32-libappindicator-gtk2"
+              - "lib32-libjpeg6-turbo"
+              - "libdbusmenu-gtk2"
+              - "lib32-libdbusmenu-gtk2"
+              - "libidn11"
+              - "lib32-libidn11"
+              - "libindicator-gtk2"
+              - "lib32-libindicator-gtk2"
+              - "libpng12"
+              - "lib32-libpng12"
+              - "librtmp0"
+              - "lib32-librtmp0"
+              - "libtiff4"
+              - "lib32-libtiff4"
+              - "libudev0-shim"
+              - "lib32-libudev0-shim"
+              - "libvpx1.3"
+              - "lib32-libvpx1.3"
+              - "libwrap"
+              - "lib32-libwrap"
+              - "lib32-libxslt"
+              - "openssl-1.0"
+              - "lib32-openssl-1.0"
+              - "webkit2gtk"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            file_contains:
+              path: "/usr/share/factory/etc/locale.conf"
+              pattern: "LC_COLLATE=C"
+              regex: false
+          file_remove:
+            - "/usr/share/factory/etc/locale.conf"
+        - pacman_repair:
+            only_if_corrupt: true
+
+    - name: "winesapos-full-system-upgrade"
+      message: "Upgrading all system packages..."
+      actions:
+        - system_upgrade:
+            sync_dbs: true
+            ask_replace: true
+            retry_with_mirror_refresh: true
+            retry_overwrite_glob: "*"
+        - package_install:
+            backend: pacman
+            packages:
+              - "base-devel"
+            needed: true
+            ask_replace: true
+        - fix_pacman_permissions:
+            enabled: true
+
+    - name: "winesapos-post-upgrade-cleanup"
+      message: "Cleaning obsolete Plasma 5/AUR packages, orphans, and upgrading Flatpak/AUR..."
+      actions:
+        - when:
+            command_exists: "flatpak"
+          flatpak_upgrade:
+            system: true
+            user: "{{user}}"
+            repair: true
+            uninstall_unused: true
+        - package_remove:
+            packages:
+              - "ceph-libs"
+              - "python-pep517"
+              - "js78"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            package_version:
+              name: "plasma-desktop"
+              op: ">="
+              version: "6.0.0"
+          package_remove:
+            packages:
+              - "bluez-qt5"
+              - "kactivities-stats5"
+              - "kdelibs4support"
+              - "kdesu5"
+              - "kdnssd5"
+              - "kemoticons"
+              - "kfilemetadata5"
+              - "kgamma5"
+              - "kholidays5"
+              - "khotkeys"
+              - "kirigami2"
+              - "kitemmodels5"
+              - "kpeople5"
+              - "kunitconversion5"
+              - "kwayland-server"
+              - "modemmanager-qt5"
+              - "networkmanager-qt5"
+              - "phonon-qt5"
+              - "phonon-qt5-gstreamer"
+              - "phonon-qt5-vlc"
+              - "plasma-framework5"
+              - "prison5"
+              - "qqc2-desktop-style5"
+              - "qt5-location"
+              - "qt5-sensors"
+              - "qt5-webchannel"
+              - "qt5-webengine"
+              - "qt5-webview"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - remove_orphans:
+            enabled: true
+        - shell:
+            command: |
+              set -e
+              if [ ! -x /usr/bin/paru-static ]; then
+                "${ARCHUPGRADE_PACMAN}" --noconfirm -S paru-static || true
+              fi
+            ignore_errors: true
+        - aur_upgrade:
+            retry_overwrite_glob: "*"
+            user: "{{user}}"
+        - when:
+            flag: "reinstall_fatx"
+          package_install:
+            backend: pacman
+            packages:
+              - "fatx"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "reinstall_gwenview"
+          package_install:
+            backend: pacman
+            packages:
+              - "gwenview"
+            needed: true
+            ask_replace: true
+        - when:
+            file_exists: "/etc/xdg/konsolerc"
+          ini_edit:
+            path: "/etc/xdg/konsolerc"
+            ops:
+              - set_key:
+                  section: "Desktop Entry"
+                  key: "DefaultProfile"
+                  value: "Vapor.profile"
+        - shell:
+            command: |
+              set -e
+              case "${ARCHUPGRADE_DISTRO}" in
+                arch)
+                  "${ARCHUPGRADE_PACMAN}" --noconfirm --ask 4 -S \
+                    core/linux-lts core/linux-lts-headers core/grub core/filesystem
+                  ;;
+                manjaro)
+                  "${ARCHUPGRADE_PACMAN}" --noconfirm --ask 4 -S \
+                    core/linux618 core/linux618-headers core/grub
+                  if [ "{{user}}" = "stick" ]; then
+                    "${ARCHUPGRADE_PACMAN}" --noconfirm --ask 4 -S core/filesystem
+                  else
+                    "${ARCHUPGRADE_PACMAN}" --noconfirm --ask 4 -S holo-rel/filesystem
+                  fi
+                  ;;
+                steamos)
+                  "${ARCHUPGRADE_PACMAN}" --noconfirm --ask 4 -S \
+                    core/linux-lts core/linux-lts-headers core/grub holo-rel/filesystem
+                  ;;
+              esac
+            ignore_errors: true
+        - remove_orphans:
+            enabled: true

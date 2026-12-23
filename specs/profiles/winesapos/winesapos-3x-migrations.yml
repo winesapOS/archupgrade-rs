@@ -1,0 +1,259 @@
+version: "1.0.0"
+
+upgrade:
+  phases:
+    - name: "winesapos-3x-migrations"
+      message: "Applying winesapOS 3.0 through 3.4 migrations..."
+      actions:
+        - text_edit:
+            path: "/etc/makepkg.conf"
+            op: ensure_line
+            line: 'MAKEFLAGS="-j $(nproc)"'
+        - when:
+            package_installed: "libpamac-full"
+          package_remove:
+            packages:
+              - "archlinux-appstream-data-pamac"
+              - "libpamac-full"
+              - "pamac-all"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - file_remove:
+            - "/home/{{user}}/Desktop/org.manjaro.pamac.manager.desktop"
+        - when:
+            all:
+              - file_exists: "/etc/fstab"
+              - file_not_contains:
+                  path: "/etc/fstab"
+                  pattern: "tmpfs"
+                  regex: false
+          text_edit:
+            path: "/etc/fstab"
+            op: replace_regex
+            pattern: "ramfs"
+            replacement: "tmpfs"
+        - when:
+            all:
+              - distro: "steamos"
+              - file_not_contains:
+                  path: "/etc/pacman.conf"
+                  pattern: "linux-firmware-neptune-rtw-debug"
+                  regex: false
+          text_edit:
+            path: "/etc/pacman.conf"
+            op: replace_regex
+            pattern: "IgnorePkg = "
+            replacement: "IgnorePkg = linux-firmware-neptune-rtw-debug "
+        - when:
+            package_installed: "protonup-qt"
+          shell:
+            command: |
+              set -e
+              "${ARCHUPGRADE_PACMAN}" -R -n -s --noconfirm protonup-qt || true
+              rm -f "/home/{{user}}/Desktop/net.davidotek.pupgui2.desktop"
+              if command -v flatpak >/dev/null 2>&1; then
+                flatpak install -y --noninteractive net.davidotek.pupgui2 || true
+              fi
+            ignore_errors: true
+        - when:
+            package_installed: "linux-firmware-neptune"
+          package_remove:
+            packages:
+              - "linux-firmware-neptune"
+              - "linux-firmware-neptune-rtw-debug"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            package_installed: "clang-libs"
+          package_replace:
+            remove:
+              - "clang"
+              - "clang-libs"
+            remove_nodeps: 1
+            remove_nosave: false
+            install_backend: pacman
+            install:
+              - "clang"
+              - "lib32-clang"
+        - when:
+            package_installed: "pipewire-media-session"
+          package_replace:
+            remove:
+              - "pipewire-media-session"
+            remove_nodeps: 1
+            remove_nosave: false
+            install_backend: pacman
+            install:
+              - "wireplumber"
+        - when:
+            file_exists: "/etc/default/grub"
+          ini_edit:
+            path: "/etc/default/grub"
+            ops:
+              - set_key:
+                  section: ""
+                  key: "GRUB_GFXMODE"
+                  value: "1280x720,auto"
+                  no_spaces: true
+              - set_key:
+                  section: ""
+                  key: "GRUB_GFXPAYLOAD_LINUX"
+                  value: "text"
+                  no_spaces: true
+        - when:
+            all:
+              - distro: "steamos"
+              - package_not_installed: "linux-steamos"
+              - package_installed: "linux-neptune"
+          package_replace:
+            remove:
+              - "linux-neptune"
+              - "linux-neptune-headers"
+            remove_nodeps: 1
+            remove_nosave: false
+            install_backend: pacman
+            install:
+              - "linux"
+              - "linux-headers"
+        - when:
+            all:
+              - package_installed: "game-devices-udev"
+              - package_installed: "steam-manjaro"
+          package_replace:
+            remove:
+              - "steam-manjaro"
+            remove_nodeps: 2
+            remove_nosave: true
+            install_backend: pacman
+            install:
+              - "steam"
+        - file_remove:
+            - "/home/{{user}}/.local/share/Steam/package/beta"
+        - text_edit:
+            path: "/etc/environment"
+            op: ensure_line
+            line: "EDITOR=nano"
+        - when:
+            package_installed: "steamdeck-kde-presets"
+          shell:
+            command: |
+              set -e
+              rm -f /usr/share/libalpm/hooks/steamdeck-kde-presets.hook
+              "${ARCHUPGRADE_PACMAN}" -R -n --noconfirm steamdeck-kde-presets || true
+              rm -f /etc/xdg/konsolerc
+              "${ARCHUPGRADE_PACMAN}" -S --noconfirm konsole || true
+            ignore_errors: true
+        - when:
+            package_installed: "pipewire"
+          package_replace:
+            remove:
+              - "pipewire"
+              - "lib32-pipewire"
+            remove_nodeps: 2
+            remove_nosave: true
+            install_backend: pacman
+            install:
+              - "libpipewire"
+              - "lib32-libpipewire"
+        - when:
+            all:
+              - file_exists: "/etc/snapper/configs/root"
+              - file_not_exists: "/etc/systemd/system/snapper-cleanup-hourly.timer"
+          file_write:
+            path: "/etc/systemd/system/snapper-cleanup-hourly.timer"
+            content: |
+              [Unit]
+              Description=Hourly Cleanup of Snapper Snapshots
+              Documentation=man:snapper(8) man:snapper-configs(5)
+
+              [Timer]
+              OnCalendar=hourly
+              Persistent=true
+              Unit=snapper-cleanup.timer
+
+              [Install]
+              WantedBy=timers.target
+        - file_write:
+            path: "/etc/NetworkManager/conf.d/wifi_backend.conf"
+            content: |
+              [device]
+              wifi.backend=iwd
+        - systemd:
+            action: disable
+            units:
+              - "wpa_supplicant"
+              - "iwd"
+            ignore_missing: true
+        - when:
+            package_installed: "mangohud-common"
+          package_replace:
+            remove:
+              - "mangohud-common"
+              - "mangohud"
+              - "lib32-mangohud"
+            remove_nodeps: 2
+            remove_nosave: true
+            install_backend: pacman
+            install:
+              - "mangohud"
+              - "lib32-mangohud"
+        - when:
+            package_installed:
+              regex: "^electron[0-9]+"
+          package_remove:
+            packages:
+              - "balena-etcher"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            file_exists: "/etc/systemd/system/winesapos-touch-bar-usbmuxd-fix.service"
+          systemd:
+            action: disable_now
+            units:
+              - "winesapos-touch-bar-usbmuxd-fix"
+            ignore_missing: true
+        - file_remove:
+            - "/etc/systemd/system/winesapos-touch-bar-usbmuxd-fix.service"
+            - "/usr/local/bin/winesapos-touch-bar-usbmuxd-fix.sh"
+        - when:
+            package_installed: "vapor-steamos-theme-kde"
+          package_remove:
+            packages:
+              - "vapor-steamos-theme-kde"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - package_install:
+            backend: pacman
+            packages:
+              - "cifs-utils"
+              - "nfs-utils"
+              - "erofs-utils"
+              - "f2fs-tools"
+              - "mtools"
+              - "fprintd"
+              - "jfsutils"
+            needed: true
+            ask_replace: true
+        - when:
+            all:
+              - package_installed: "lightdm"
+              - file_not_exists: "/etc/systemd/system/lightdm.service.d/lightdm-restart-policy.conf"
+          shell:
+            command: |
+              set -e
+              mkdir -p /etc/systemd/system/lightdm.service.d/
+              "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                -o /etc/systemd/system/lightdm.service.d/lightdm-restart-policy.conf \
+                "https://raw.githubusercontent.com/winesapOS/winesapOS/4.0.0/files/lightdm-restart-policy.conf"
+              "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                -o /etc/systemd/system/lightdm-failure-handler.service \
+                "https://raw.githubusercontent.com/winesapOS/winesapOS/4.0.0/files/lightdm-failure-handler.service"
+              "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                -o /etc/systemd/system/lightdm-success-handler.service \
+                "https://raw.githubusercontent.com/winesapOS/winesapOS/4.0.0/files/lightdm-success-handler.service"
+            ignore_errors: true

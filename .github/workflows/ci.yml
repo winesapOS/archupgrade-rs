@@ -43,6 +43,11 @@ jobs:
             cargo run --locked -- validate "${spec}"
             cargo run --locked -- plan "${spec}" >/dev/null
           done
+          for spec in specs/profiles/winesapos/*.yml; do
+            cargo run --locked -- --var user=winesap --var image_type=performance validate "${spec}"
+          done
+          cargo run --locked -- plan specs/profiles/winesapos/winesapos-upgrade.yml >/dev/null
+          cargo run --locked -- --var user=stick plan specs/profiles/winesapos/winesapos-upgrade.yml >/dev/null
 
   static-musl-x86_64:
     name: Static musl Build & Legacy Smoke (x86_64)
