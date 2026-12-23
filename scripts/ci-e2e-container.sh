@@ -101,7 +101,30 @@ EOF
       --dbpath /rootfs/var/lib/pacman \
       --cachedir /rootfs/var/cache/pacman/pkg \
       --config /bootstrap-pacman.conf \
-      -Syy --noconfirm base
+      -Syy --noconfirm
+
+    # Install `base` dependencies directly so snapshots whose `base` meta-package
+    # redirects to a mismatched archive.org copy (e.g. 2023-01-01/2023-07-01) still bootstrap.
+    base_deps="$(LC_ALL=C pacman --root /rootfs \
+      --dbpath /rootfs/var/lib/pacman \
+      --config /bootstrap-pacman.conf \
+      -Si base \
+      | awk '
+        /^Depends On[[:space:]]*:/ {
+          sub(/^Depends On[[:space:]]*:[[:space:]]*/, "")
+          print
+          in_dep = 1
+          next
+        }
+        in_dep && /^[[:space:]]/ { print; next }
+        { in_dep = 0 }
+      ' \
+      | tr '\n' ' ')"
+    pacman --root /rootfs \
+      --dbpath /rootfs/var/lib/pacman \
+      --cachedir /rootfs/var/cache/pacman/pkg \
+      --config /bootstrap-pacman.conf \
+      -S --noconfirm ${base_deps}
 
     cat > /rootfs/etc/pacman.conf <<EOF
 [options]
