@@ -1,0 +1,120 @@
+name: winesapOS E2E Upgrades
+
+on:
+  push:
+    branches:
+      - main
+      - staging
+    paths:
+      - "specs/profiles/winesapos/**"
+      - "specs/upstream/**"
+      - "scripts/ci-e2e-winesapos.sh"
+      - ".github/workflows/e2e-winesapos.yml"
+  schedule:
+    - cron: "0 14 1 * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "winesapOS version (2.2.0, 3.2.1, 4.6.0, or all)"
+        required: false
+        default: "all"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-static:
+    name: Build Static x86_64 Binary
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+      - name: Build static x86_64-unknown-linux-musl binary
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Audit static binary linkage
+        run: bash scripts/audit-static-binary.sh target/x86_64-unknown-linux-musl/release/archupgrade
+      - name: Upload static binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: archupgrade-x86_64-musl
+          path: target/x86_64-unknown-linux-musl/release/archupgrade
+          retention-days: 1
+
+  upgrade-winesapos:
+    name: winesapOS Upgrade (${{ matrix.version }})
+    needs: build-static
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        version:
+          - "2.2.0"
+          - "3.2.1"
+          - "4.6.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip non-selected version on manual dispatch
+        id: filter
+        run: |
+          SELECTED="${{ github.event.inputs.version || 'all' }}"
+          if [ "${SELECTED}" = "all" ] || [ "${SELECTED}" = "${{ matrix.version }}" ]; then
+            echo "run=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "run=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Prune everything from docker
+        if: steps.filter.outputs.run == 'true'
+        run: docker system prune -a --volumes -f
+      - name: Stop the docker daemon
+        if: steps.filter.outputs.run == 'true'
+        run: sudo systemctl stop docker
+      - name: Backup docker files
+        if: steps.filter.outputs.run == 'true'
+        run: sudo mv /var/lib/docker "${{ github.workspace }}/docker"
+      - name: Maximize build space
+        if: steps.filter.outputs.run == 'true'
+        uses: smallprogram/maximize-build-space@master
+        with:
+          root-reserve-mb: 4096
+          swap-size-mb: 2048
+          remove-dotnet: "true"
+          remove-android: "true"
+          remove-haskell: "true"
+          remove-codeql: "true"
+          build-mount-path: "/var/lib/docker/"
+      - name: Restore docker files
+        if: steps.filter.outputs.run == 'true'
+        run: sudo bash -c "mv ${{ github.workspace }}/docker/* /var/lib/docker"
+      - name: Start the docker daemon
+        if: steps.filter.outputs.run == 'true'
+        run: sudo systemctl start docker
+      - name: Download static binary artifact
+        if: steps.filter.outputs.run == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: archupgrade-x86_64-musl
+          path: ./bin
+      - name: Run winesapOS upgrade E2E
+        if: steps.filter.outputs.run == 'true'
+        run: |
+          chmod +x ./bin/archupgrade
+          bash scripts/ci-e2e-winesapos.sh \
+            "${{ matrix.version }}" \
+            ./bin/archupgrade \
+            ./winesapos-logs
+      - name: Upload winesapOS upgrade logs
+        if: always() && steps.filter.outputs.run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: winesapos-logs-${{ matrix.version }}
+          path: ./winesapos-logs
+          if-no-files-found: ignore
+          retention-days: 7
