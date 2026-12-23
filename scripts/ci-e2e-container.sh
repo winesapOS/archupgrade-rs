@@ -105,21 +105,22 @@ EOF
 
     # Install `base` dependencies directly so snapshots whose `base` meta-package
     # redirects to a mismatched archive.org copy (e.g. 2023-01-01/2023-07-01) still bootstrap.
+    cat > /parse-base-deps.awk <<AWK_EOF
+/^Depends On[[:space:]]*:/ {
+  sub(/^Depends On[[:space:]]*:[[:space:]]*/, "")
+  print
+  in_dep = 1
+  next
+}
+in_dep && /^[[:space:]]/ { print; next }
+{ in_dep = 0 }
+AWK_EOF
     base_deps="$(LC_ALL=C pacman --root /rootfs \
       --dbpath /rootfs/var/lib/pacman \
       --config /bootstrap-pacman.conf \
       -Si base \
-      | awk '
-        /^Depends On[[:space:]]*:/ {
-          sub(/^Depends On[[:space:]]*:[[:space:]]*/, "")
-          print
-          in_dep = 1
-          next
-        }
-        in_dep && /^[[:space:]]/ { print; next }
-        { in_dep = 0 }
-      ' \
-      | tr '\n' ' ')"
+      | awk -f /parse-base-deps.awk \
+      | tr "\n" " ")"
     pacman --root /rootfs \
       --dbpath /rootfs/var/lib/pacman \
       --cachedir /rootfs/var/cache/pacman/pkg \
