@@ -71,37 +71,39 @@ if [[ "${SNAPSHOT}" < "2023-05-21" ]]; then
   INCLUDE_COMMUNITY="true"
 fi
 
-mkdir -p "${WORK_DIR}/rootfs"
+mkdir -p "${WORK_DIR}"
 echo "=== Bootstrapping historical Arch rootfs for ${SNAPSHOT} ==="
 docker pull archlinux:latest
 docker run --rm \
+  -v "${BIN_PATH}:/usr/local/bin/archupgrade:ro" \
   -v "${WORK_DIR}:/stage" \
   -e "ARCHIVE_URL=${ARCHIVE_URL}" \
   -e "INCLUDE_COMMUNITY=${INCLUDE_COMMUNITY}" \
   archlinux:latest \
   /bin/bash -euo pipefail -c '
-    mkdir -p /stage/rootfs/var/lib/pacman /stage/rootfs/var/cache/pacman/pkg
-    cat > /stage/bootstrap-pacman.conf <<EOF
+    mkdir -p /rootfs/var/lib/pacman /rootfs/var/cache/pacman/pkg
+    cat > /bootstrap-pacman.conf <<EOF
 [options]
 HoldPkg = pacman glibc
 Architecture = auto
 SigLevel = Never
+XferCommand = /usr/local/bin/archupgrade download --retry 5 --retry-delay 2 -o %o %u
 [core]
 Server = ${ARCHIVE_URL}
 [extra]
 Server = ${ARCHIVE_URL}
 EOF
     if [ "${INCLUDE_COMMUNITY}" = "true" ]; then
-      printf "[community]\nServer = %s\n" "${ARCHIVE_URL}" >> /stage/bootstrap-pacman.conf
+      printf "[community]\nServer = %s\n" "${ARCHIVE_URL}" >> /bootstrap-pacman.conf
     fi
 
-    pacman --root /stage/rootfs \
-      --dbpath /stage/rootfs/var/lib/pacman \
-      --cachedir /stage/rootfs/var/cache/pacman/pkg \
-      --config /stage/bootstrap-pacman.conf \
+    pacman --root /rootfs \
+      --dbpath /rootfs/var/lib/pacman \
+      --cachedir /rootfs/var/cache/pacman/pkg \
+      --config /bootstrap-pacman.conf \
       -Syy --noconfirm base
 
-    cat > /stage/rootfs/etc/pacman.conf <<EOF
+    cat > /rootfs/etc/pacman.conf <<EOF
 [options]
 HoldPkg = pacman glibc
 Architecture = auto
@@ -113,17 +115,18 @@ Include = /etc/pacman.d/mirrorlist
 Include = /etc/pacman.d/mirrorlist
 EOF
     if [ "${INCLUDE_COMMUNITY}" = "true" ]; then
-      printf "[community]\nInclude = /etc/pacman.d/mirrorlist\n" >> /stage/rootfs/etc/pacman.conf
+      printf "[community]\nInclude = /etc/pacman.d/mirrorlist\n" >> /rootfs/etc/pacman.conf
     fi
 
-    mkdir -p /stage/rootfs/etc/pacman.d/gnupg
-    pacman-key --gpgdir /stage/rootfs/etc/pacman.d/gnupg --init
-    if [ -f /stage/rootfs/usr/share/pacman/keyrings/archlinux.gpg ]; then
-      pacman-key --gpgdir /stage/rootfs/etc/pacman.d/gnupg \
-        --populate-from /stage/rootfs/usr/share/pacman/keyrings \
+    mkdir -p /rootfs/etc/pacman.d/gnupg
+    pacman-key --gpgdir /rootfs/etc/pacman.d/gnupg --init
+    if [ -f /rootfs/usr/share/pacman/keyrings/archlinux.gpg ]; then
+      pacman-key --gpgdir /rootfs/etc/pacman.d/gnupg \
+        --populate-from /rootfs/usr/share/pacman/keyrings \
         --populate archlinux
     fi
-    tar -C /stage/rootfs -cf /stage/rootfs.tar .
+    tar -C /rootfs -cf /stage/rootfs.tar .
+    chmod 0644 /stage/rootfs.tar
   '
 
 docker import "${WORK_DIR}/rootfs.tar" "${IMAGE_TAG}" >/dev/null
