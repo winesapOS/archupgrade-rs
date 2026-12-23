@@ -71,7 +71,7 @@ impl<'a> AurBackend<'a> {
             return Err(AppError::CommandFailed {
                 program: format!("{} {}", self.helper_bin.display(), args.join(" ")),
                 exit_code: res.exit_code,
-                stderr: res.stderr.trim().to_owned(),
+                stderr: format_command_failure_detail(&res),
             });
         }
         Ok(res)
@@ -183,6 +183,26 @@ impl PackageBackend for AurBackend<'_> {
             .collect();
         Ok(PendingUpdates { packages })
     }
+}
+
+fn format_command_failure_detail(res: &CommandResult) -> String {
+    let mut detail = res.stderr.trim().to_owned();
+    let stdout_tail: Vec<&str> = res
+        .stdout
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+        .rev()
+        .take(20)
+        .collect();
+    if !stdout_tail.is_empty() {
+        let tail: String = stdout_tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+        if !detail.is_empty() {
+            detail.push('\n');
+        }
+        detail.push_str(&tail);
+    }
+    detail
 }
 
 #[cfg(test)]

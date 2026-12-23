@@ -61,20 +61,7 @@ pub struct SystemCommandRunner;
 
 impl CommandRunner for SystemCommandRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandResult, AppError> {
-        let mut cmd = if let Some(user) = &spec.as_user {
-            let mut c = Command::new("sudo");
-            c.args(["-E", "-u", user, "--", &spec.program]);
-            c.args(&spec.args);
-            c
-        } else {
-            let mut c = Command::new(&spec.program);
-            c.args(&spec.args);
-            c
-        };
-
-        for (k, v) in &spec.env {
-            cmd.env(k, v);
-        }
+        let mut cmd = build_system_command(spec);
 
         debug!(
             program = %spec.program,
@@ -93,6 +80,29 @@ impl CommandRunner for SystemCommandRunner {
             stdout,
             stderr,
         })
+    }
+}
+
+fn build_system_command(spec: &CommandSpec) -> Command {
+    if let Some(user) = &spec.as_user {
+        let mut c = Command::new("sudo");
+        c.args(["-H", "-u", user, "--"]);
+        if !spec.env.is_empty() {
+            c.arg("env");
+            for (k, v) in &spec.env {
+                c.arg(format!("{k}={v}"));
+            }
+        }
+        c.arg(&spec.program);
+        c.args(&spec.args);
+        c
+    } else {
+        let mut c = Command::new(&spec.program);
+        c.args(&spec.args);
+        for (k, v) in &spec.env {
+            c.env(k, v);
+        }
+        c
     }
 }
 
@@ -207,5 +217,31 @@ mod tests {
         let err = execute_shell(&runner, &ShellAction::Simple("false".into()), &BTreeMap::new())
             .expect_err("non-zero shell must fail");
         assert!(err.to_string().contains("exit code 42"));
+    }
+
+    #[test]
+    fn build_system_command_uses_sudo_set_home_and_env_wrapper_for_as_user() {
+        let mut env = BTreeMap::new();
+        env.insert("ARCHUPGRADE_DISTRO".to_owned(), "arch".to_owned());
+        let spec = CommandSpec::new("/usr/bin/flatpak", ["repair", "--user"])
+            .with_user(Some("winesap".to_owned()))
+            .with_env(env);
+        let cmd = build_system_command(&spec);
+        assert_eq!(cmd.get_program(), "sudo");
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            args,
+            vec![
+                "-H",
+                "-u",
+                "winesap",
+                "--",
+                "env",
+                "ARCHUPGRADE_DISTRO=arch",
+                "/usr/bin/flatpak",
+                "repair",
+                "--user",
+            ]
+        );
     }
 }

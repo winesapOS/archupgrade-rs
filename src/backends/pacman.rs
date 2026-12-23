@@ -217,7 +217,7 @@ impl<'a> PacmanBackend<'a> {
         }
 
         let mut retry_args = self.root_args();
-        retry_args.push("-Su".to_owned());
+        retry_args.push(if opts.retry_with_mirror_refresh { "-Syyu" } else { "-Su" }.to_owned());
         retry_args.push("--noconfirm".to_owned());
         if opts.ask_replace {
             retry_args.push("--ask".to_owned());
