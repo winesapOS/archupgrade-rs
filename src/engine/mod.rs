@@ -27,7 +27,7 @@ use crate::spec::count_phases;
 use crate::spec::loader::{HttpSpecFetcher, LoadedSpec, ResolvedSpecGraph, load_spec};
 use crate::spec::schema::{ArchivePackage, Backend, HookStep, PackageEntry, PhaseSpec, ShellAction};
 use crate::spec::validator::validate_graph;
-use crate::spec::vars::{VarContext, interpolate_raw_spec};
+use crate::spec::vars::{VarContext, interpolate_raw_spec, interpolate_str};
 use crate::state::{StateStore, UpgradeState, compute_graph_digest};
 use crate::sysinfo::sync_filesystems;
 
@@ -64,9 +64,12 @@ pub fn apply_spec_with_deps<W: Write>(
 
     maybe_run_spec_self_update(&raw_graph, global, deps.client)?;
 
-    let pf = run_preflight(&raw_graph, global, deps.runner, deps.client, deps.is_root_override)?;
+    let mut pf = run_preflight(&raw_graph, global, deps.runner, deps.client, deps.is_root_override)?;
     let vars = build_runtime_vars(&raw_graph, &pf, global);
     let graph = interpolate_and_validate_graph(raw_graph, &vars)?;
+    if let Some(aur_user) = pf.tools.aur_user.take() {
+        pf.tools.aur_user = Some(interpolate_str(&aur_user, &vars)?);
+    }
 
     let digest = compute_graph_digest(&graph)?;
     let store = StateStore::for_root(&global.root);
