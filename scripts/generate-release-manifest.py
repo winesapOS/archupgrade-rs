@@ -33,6 +33,8 @@ def main() -> int:
     for path in sorted(dist_dir.iterdir()):
         if not path.is_file() or not path.name.startswith(prefix):
             continue
+        if path.name.startswith("archupgrade-bundle-"):
+            continue
         target = path.name[len(prefix) :]
         assets[target] = {
             "url": f"https://github.com/{repo}/releases/download/{tag}/{path.name}",

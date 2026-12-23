@@ -54,11 +54,18 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/archupgrade" "dist/archupgrade-${{ matrix.target }}"
           chmod 0755 "dist/archupgrade-${{ matrix.target }}"
+      - name: Build companion bundle with pinned pacman-static (x86_64)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: |
+          bash scripts/build-bundle.sh \
+            "dist/archupgrade-${{ matrix.target }}" \
+            "dist/archupgrade-bundle-${{ matrix.target }}.tar.xz" \
+            "${{ matrix.target }}"
       - name: Upload target artifact
         uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.target }}
-          path: dist/archupgrade-${{ matrix.target }}
+          path: dist/archupgrade-*
           retention-days: 1
 
   publish:
@@ -79,7 +86,7 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
           fi
-          chmod 0755 dist/archupgrade-*
+          chmod 0755 dist/archupgrade-x86_64-unknown-linux-musl dist/archupgrade-aarch64-unknown-linux-musl
           (cd dist && sha256sum archupgrade-* > SHA256SUMS)
           python3 scripts/generate-release-manifest.py \
             "${TAG}" \
