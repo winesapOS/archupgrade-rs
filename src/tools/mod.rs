@@ -97,6 +97,11 @@ fn resolve_pacman(
         candidates.push(PathBuf::from(spec_path));
     }
     if prefer_static {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("pacman-static"));
+            }
+        }
         candidates.push(PathBuf::from("/usr/bin/pacman-static"));
         candidates.push(PathBuf::from("/usr/local/bin/pacman-static"));
     }
