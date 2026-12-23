@@ -6,6 +6,7 @@ vars:
 
 includes:
   - "./winesapos-repos.yml"
+  - "../../upstream/arch-pacman-prep.yml"
   - "./winesapos-early-runtime.yml"
   - "../../upstream/arch-news-jdk21.yml"
   - "../../upstream/arch-news-plasma6.yml"
