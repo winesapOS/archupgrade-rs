@@ -27,9 +27,8 @@ upgrade:
           ini_edit:
             path: "/etc/pacman.conf"
             ops:
-              - set_key:
+              - delete_key:
                   section: "options"
                   key: "XferCommand"
-                  value: "{{archupgrade_bin}} download --retry 10 --retry-delay 5 -o %o %u"
         - fix_pacman_permissions:
             enabled: true
