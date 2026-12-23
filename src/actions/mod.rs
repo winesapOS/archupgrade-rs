@@ -133,7 +133,11 @@ pub fn execute_action(entry: &ActionEntry, ctx: &mut ActionContext<'_>) -> Resul
             install_with_backend(
                 act.install_backend,
                 &act.install,
-                &InstallOptions::default(),
+                &InstallOptions {
+                    needed: true,
+                    ask_replace: true,
+                    overwrite_glob: None,
+                },
                 &pacman,
                 ctx,
             )?;

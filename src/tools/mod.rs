@@ -262,6 +262,57 @@ pub fn meets_min_version(found: Option<&str>, min: Option<&str>) -> bool {
     vercmp(actual, min_ver) != Ordering::Less
 }
 
+pub fn refresh_static_tools(tools: &mut ResolvedTools, runner: &dyn CommandRunner) -> bool {
+    let mut changed = false;
+
+    if !is_binary_named(&tools.pacman_bin, "pacman-static") {
+        for candidate in ["/usr/bin/pacman-static", "/usr/local/bin/pacman-static"] {
+            let path = Path::new(candidate);
+            if !is_executable_file(path) {
+                continue;
+            }
+            if let Some(ver) = probe_pacman_version(runner, path) {
+                info!(
+                    previous = %tools.pacman_bin.display(),
+                    selected = %path.display(),
+                    version = %ver,
+                    "switched to newly available pacman-static"
+                );
+                tools.pacman_bin = path.to_path_buf();
+                tools.pacman_version = Some(ver);
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    if !tools
+        .aur_bin
+        .as_deref()
+        .is_some_and(|p| is_binary_named(p, "paru-static"))
+    {
+        for candidate in ["/usr/bin/paru-static", "/usr/local/bin/paru-static"] {
+            let path = Path::new(candidate);
+            if is_executable_file(path) {
+                info!(
+                    selected = %path.display(),
+                    "switched to newly available paru-static"
+                );
+                tools.aur_bin = Some(path.to_path_buf());
+                tools.aur_kind = Some(AurHelperKind::Paru);
+                changed = true;
+                break;
+            }
+        }
+    }
+
+    changed
+}
+
+fn is_binary_named(path: &Path, expected: &str) -> bool {
+    path.file_name().and_then(|n| n.to_str()) == Some(expected)
+}
+
 fn probe_pacman_version(runner: &dyn CommandRunner, bin: &Path) -> Option<String> {
     let spec = CommandSpec::new(bin.display().to_string(), ["--version"]);
     let res = runner.run(&spec).ok()?;
@@ -401,5 +452,12 @@ mod tests {
         assert_eq!(classify_aur_helper("paru-static"), AurHelperKind::Paru);
         assert_eq!(classify_aur_helper("/usr/bin/paru"), AurHelperKind::Paru);
         assert_eq!(classify_aur_helper("/usr/local/bin/yay"), AurHelperKind::Yay);
+    }
+
+    #[test]
+    fn is_binary_named_matches_exact_filename() {
+        assert!(is_binary_named(Path::new("/usr/bin/pacman-static"), "pacman-static"));
+        assert!(!is_binary_named(Path::new("/usr/bin/pacman"), "pacman-static"));
+        assert!(is_binary_named(Path::new("/usr/local/bin/paru-static"), "paru-static"));
     }
 }

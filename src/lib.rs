@@ -13,7 +13,7 @@ pub mod state;
 pub mod sysinfo;
 pub mod tools;
 
-use tracing::info;
+use tracing::debug;
 
 use crate::cli::{Cli, Command, GlobalOptions, ProgressFormat};
 use crate::error::AppError;
@@ -31,7 +31,7 @@ pub fn version_banner() -> String {
 }
 
 pub fn run(cli: Cli) -> Result<(), AppError> {
-    info!(root = %cli.global.root.display(), dry_run = cli.global.dry_run, "starting archupgrade");
+    debug!(root = %cli.global.root.display(), dry_run = cli.global.dry_run, "starting archupgrade");
 
     match cli.command {
         Command::Apply { spec } => engine::apply_spec(&spec, &cli.global),

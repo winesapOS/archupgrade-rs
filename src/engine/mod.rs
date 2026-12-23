@@ -30,6 +30,7 @@ use crate::spec::validator::validate_graph;
 use crate::spec::vars::{VarContext, interpolate_raw_spec, interpolate_str};
 use crate::state::{StateStore, UpgradeState, compute_graph_digest};
 use crate::sysinfo::sync_filesystems;
+use crate::tools::refresh_static_tools;
 
 pub struct EngineDeps<'a> {
     pub runner: &'a dyn CommandRunner,
@@ -125,7 +126,7 @@ pub fn apply_spec_with_deps<W: Write>(
             let phase_res = execute_phase(
                 &phase_id,
                 phase,
-                &pf,
+                &mut pf,
                 &vars,
                 global,
                 deps,
@@ -234,7 +235,7 @@ pub fn apply_spec_with_deps<W: Write>(
 fn execute_phase(
     phase_id: &str,
     phase: &PhaseSpec,
-    pf: &PreflightContext,
+    pf: &mut PreflightContext,
     vars: &VarContext,
     global: &GlobalOptions,
     deps: &EngineDeps<'_>,
@@ -242,35 +243,95 @@ fn execute_phase(
     state: &mut UpgradeState,
     used_backends: &mut UsedBackends,
 ) -> Result<(), AppError> {
-    let mut ctx = ActionContext {
-        root: &global.root,
-        temp_dir: &pf.temp_dir,
-        distro: &pf.distro,
-        tools: &pf.tools,
-        vars,
-        runner: deps.runner,
-        probe: deps.probe,
-        client: deps.client,
-        offline: global.offline,
-        dry_run: global.dry_run,
-        systemd_running,
-        phase_id,
-        state,
-        used_backends,
-    };
+    let allow_tool_refresh = !global.dry_run && global.pacman_bin.is_none();
 
     for hook in &phase.preinstall {
+        let mut ctx = ActionContext {
+            root: &global.root,
+            temp_dir: &pf.temp_dir,
+            distro: &pf.distro,
+            tools: &pf.tools,
+            vars,
+            runner: deps.runner,
+            probe: deps.probe,
+            client: deps.client,
+            offline: global.offline,
+            dry_run: global.dry_run,
+            systemd_running,
+            phase_id,
+            state,
+            used_backends,
+        };
         execute_hook(hook, &mut ctx)?;
+        if allow_tool_refresh {
+            refresh_static_tools(&mut pf.tools, deps.runner);
+        }
     }
 
-    execute_phase_packages(phase, &mut ctx)?;
+    {
+        let mut ctx = ActionContext {
+            root: &global.root,
+            temp_dir: &pf.temp_dir,
+            distro: &pf.distro,
+            tools: &pf.tools,
+            vars,
+            runner: deps.runner,
+            probe: deps.probe,
+            client: deps.client,
+            offline: global.offline,
+            dry_run: global.dry_run,
+            systemd_running,
+            phase_id,
+            state,
+            used_backends,
+        };
+        execute_phase_packages(phase, &mut ctx)?;
+    }
 
     for action in &phase.actions {
+        let mut ctx = ActionContext {
+            root: &global.root,
+            temp_dir: &pf.temp_dir,
+            distro: &pf.distro,
+            tools: &pf.tools,
+            vars,
+            runner: deps.runner,
+            probe: deps.probe,
+            client: deps.client,
+            offline: global.offline,
+            dry_run: global.dry_run,
+            systemd_running,
+            phase_id,
+            state,
+            used_backends,
+        };
         execute_action(action, &mut ctx)?;
+        if allow_tool_refresh {
+            refresh_static_tools(&mut pf.tools, deps.runner);
+        }
     }
 
     for hook in &phase.postinstall {
+        let mut ctx = ActionContext {
+            root: &global.root,
+            temp_dir: &pf.temp_dir,
+            distro: &pf.distro,
+            tools: &pf.tools,
+            vars,
+            runner: deps.runner,
+            probe: deps.probe,
+            client: deps.client,
+            offline: global.offline,
+            dry_run: global.dry_run,
+            systemd_running,
+            phase_id,
+            state,
+            used_backends,
+        };
         execute_hook(hook, &mut ctx)?;
+        if allow_tool_refresh {
+            refresh_static_tools(&mut pf.tools, deps.runner);
+        }
     }
 
     Ok(())
