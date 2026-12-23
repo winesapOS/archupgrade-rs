@@ -103,11 +103,21 @@ impl<'a> PacmanBackend<'a> {
     pub fn sync_dbs(&self, distro: &DistroInfo, probe: &dyn SystemProbe) -> Result<(), AppError> {
         let mut args = self.root_args();
         args.push("-Syy".to_owned());
-        if self.run_checked(&args).is_ok() {
-            return Ok(());
-        }
+        let db_lock = resolve_rooted_path(&self.root, "/var/lib/pacman/db.lck");
+        let lock_existed_before = db_lock.exists();
 
-        warn!("failed to synchronize pacman databases; refreshing mirrorlist and retrying");
+        let Err(first_err) = self.run_checked(&args) else {
+            return Ok(());
+        };
+
+        warn!(
+            error = %first_err,
+            "failed to synchronize pacman databases; refreshing mirrorlist and retrying"
+        );
+        if !lock_existed_before && db_lock.exists() {
+            warn!(path = %db_lock.display(), "removing stale pacman db.lck left by failed sync");
+            let _ = fs::remove_file(&db_lock);
+        }
         self.refresh_mirrors(distro, probe)?;
         self.run_checked(&args)?;
         Ok(())
@@ -221,25 +231,42 @@ impl<'a> PacmanBackend<'a> {
     }
 
     pub fn keyring_refresh(&self, action: &KeyringRefreshAction) -> Result<(), AppError> {
+        let mut initialized = false;
         if action.reinit_gnupg {
             let gnupg_dir = resolve_rooted_path(&self.root, "/etc/pacman.d/gnupg");
             if gnupg_dir.exists() {
                 fs::remove_dir_all(&gnupg_dir).map_err(|err| AppError::io(&gnupg_dir, err))?;
             }
             self.run_pacman_key(&["--init"])?;
+            initialized = true;
         }
         for key in &action.recv_keys {
             self.run_pacman_key(&["--recv-keys", key])?;
         }
         for key in &action.lsign_keys {
-            self.run_pacman_key(&["--lsign-key", key])?;
+            self.run_pacman_key_with_auto_init(&["--lsign-key", key], &mut initialized)?;
         }
         if !action.populate.is_empty() {
             let mut args = vec!["--populate"];
             args.extend(action.populate.iter().map(String::as_str));
-            self.run_pacman_key(&args)?;
+            self.run_pacman_key_with_auto_init(&args, &mut initialized)?;
         }
         Ok(())
+    }
+
+    fn run_pacman_key_with_auto_init(&self, extra_args: &[&str], initialized: &mut bool) -> Result<(), AppError> {
+        match self.run_pacman_key(extra_args) {
+            Ok(()) => Ok(()),
+            Err(AppError::CommandFailed { stderr, .. })
+                if !*initialized && stderr.to_ascii_lowercase().contains("no secret key available") =>
+            {
+                warn!("pacman keyring has no local signing key; running pacman-key --init and retrying");
+                self.run_pacman_key(&["--init"])?;
+                *initialized = true;
+                self.run_pacman_key(extra_args)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     pub fn fix_pacman_permissions(&self) -> Result<(), AppError> {
@@ -703,6 +730,34 @@ mod tests {
         assert_eq!(calls[0].program, "pacman-key");
         assert_eq!(calls[0].args, vec!["--recv-keys", "KEY1"]);
         assert_eq!(calls[1].args, vec!["--lsign-key", "KEY1"]);
+        assert_eq!(calls[2].args, vec!["--populate", "archlinux"]);
+    }
+
+    #[test]
+    fn keyring_refresh_auto_initializes_when_no_secret_key_exists() {
+        let runner = ScriptedRunner::with_responses(vec![
+            CommandResult {
+                exit_code: 1,
+                stdout: String::new(),
+                stderr: "==> ERROR: There is no secret key available to sign with.".to_owned(),
+            },
+            ScriptedRunner::ok_result(""),
+            ScriptedRunner::ok_result(""),
+        ]);
+        let backend = PacmanBackend::new(&runner, "/usr/bin/pacman-static", "/");
+        backend
+            .keyring_refresh(&KeyringRefreshAction {
+                reinit_gnupg: false,
+                recv_keys: vec![],
+                lsign_keys: vec![],
+                populate: vec!["archlinux".into()],
+            })
+            .expect("auto-init retry should succeed");
+
+        let calls = runner.calls.lock().expect("lock");
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[0].args, vec!["--populate", "archlinux"]);
+        assert_eq!(calls[1].args, vec!["--init"]);
         assert_eq!(calls[2].args, vec!["--populate", "archlinux"]);
     }
 }

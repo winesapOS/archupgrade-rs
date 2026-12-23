@@ -131,7 +131,7 @@ pub fn download_to_file(client: &HttpClient, url: &str, dest: &Path, opts: &Down
         let bytes_total = match result {
             Ok(n) => n,
             Err(err) => {
-                if attempt == total_attempts {
+                if attempt == total_attempts || is_non_retryable_http_error(&err) {
                     let _ = std::fs::remove_file(&part_path);
                     return Err(err);
                 }
@@ -265,7 +265,20 @@ fn fetch_into_part(
 }
 
 #[must_use]
-pub fn temp_part_path(dest: &Path) -> PathBuf {
+pub fn is_non_retryable_http_error(err: &AppError) -> bool {
+    let AppError::Network { message, .. } = err else {
+        return false;
+    };
+    let Some(code_str) = message.strip_prefix("http status ") else {
+        return false;
+    };
+    let Ok(status) = code_str.trim().parse::<u16>() else {
+        return false;
+    };
+    (400..500).contains(&status) && status != 408 && status != 429
+}
+
+fn temp_part_path(dest: &Path) -> PathBuf {
     let mut os = dest.as_os_str().to_os_string();
     os.push(".archupgrade.part");
     PathBuf::from(os)
@@ -417,5 +430,26 @@ mod tests {
         assert!(!dest.exists(), "corrupt file must not be placed at dest");
         assert!(!part.exists(), "corrupt part file must be deleted");
         handle.join().expect("server joins");
+    }
+
+    #[test]
+    fn does_not_retry_http_404_even_with_verification_retries() {
+        let (base, handle) = spawn_server(1, |_, _| {
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec()
+        });
+
+        let dir = TempDir::new("notfound");
+        let dest = dir.0.join("missing.db.sig");
+        let opts = DownloadOptions {
+            expected_hash: None,
+            continue_download: false,
+            verification_retries: 5,
+        };
+
+        let err = download_to_file(&fast_client(), &format!("{base}/missing.db.sig"), &dest, &opts)
+            .expect_err("404 must fail immediately");
+        assert!(err.to_string().contains("http status 404"));
+        assert!(!dest.exists());
+        handle.join().expect("server handled exactly 1 request");
     }
 }
