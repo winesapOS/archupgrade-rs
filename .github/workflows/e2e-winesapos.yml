@@ -11,7 +11,7 @@ on:
       - "scripts/ci-e2e-winesapos.sh"
       - ".github/workflows/e2e-winesapos.yml"
   schedule:
-    - cron: "0 14 1 * *"
+    - cron: "0 14 * * 1"
   workflow_dispatch:
     inputs:
       version:

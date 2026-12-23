@@ -2,7 +2,7 @@ name: Historical E2E Upgrades
 
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "0 6 * * 1"
   workflow_dispatch:
     inputs:
       snapshot:
