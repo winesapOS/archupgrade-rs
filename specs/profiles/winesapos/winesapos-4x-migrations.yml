@@ -222,13 +222,3 @@ upgrade:
             nosave: true
             nodeps: 2
             ignore_missing: true
-        - when:
-            package_not_installed:
-              regex: "^tesseract-data-"
-          package_install:
-            backend: pacman
-            packages:
-              - "tesseract-data-eng"
-              - "tesseract-data-osd"
-            needed: true
-            ask_replace: true
