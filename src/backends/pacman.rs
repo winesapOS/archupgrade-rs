@@ -25,6 +25,14 @@ Server = https://mirrors.kernel.org/archlinux/$repo/os/$arch
 Server = https://fastly.mirror.pkgbuild.com/$repo/os/$arch
 ";
 
+const MANJARO_FALLBACK_MIRRORLIST: &str = "\
+Server = https://mirrors.ocf.berkeley.edu/manjaro/stable/$repo/$arch
+Server = https://mirror.math.princeton.edu/pub/manjaro/stable/$repo/$arch
+Server = https://mirror.csclub.uwaterloo.ca/manjaro/stable/$repo/$arch
+Server = https://ftp.halifax.rwth-aachen.de/manjaro/stable/$repo/$arch
+Server = https://mirrors.gigenet.com/manjaro/stable/$repo/$arch
+";
+
 pub struct PacmanBackend<'a> {
     runner: &'a dyn CommandRunner,
     pacman_bin: PathBuf,
@@ -180,7 +188,12 @@ impl<'a> PacmanBackend<'a> {
             );
         }
 
-        write_file_atomic(&mirrorlist, FALLBACK_MIRRORLIST.as_bytes())
+        let fallback = if distro.matches_distro("manjaro") {
+            MANJARO_FALLBACK_MIRRORLIST
+        } else {
+            FALLBACK_MIRRORLIST
+        };
+        write_file_atomic(&mirrorlist, fallback.as_bytes())
     }
 
     pub fn upgrade_with_recovery(
@@ -211,7 +224,11 @@ impl<'a> PacmanBackend<'a> {
             return first_attempt;
         }
 
-        warn!("initial system upgrade incomplete; running recovery retry");
+        if let Err(err) = &first_attempt {
+            warn!(error = %err, "initial system upgrade failed; running recovery retry");
+        } else {
+            warn!("initial system upgrade left pending updates; running recovery retry");
+        }
         if opts.retry_with_mirror_refresh {
             self.refresh_mirrors(distro, probe)?;
         }
@@ -864,6 +881,32 @@ mod tests {
                 "audio-grp",
             ]
         );
+        let _ = fs::remove_dir_all(&root_path);
+    }
+
+    #[test]
+    fn refresh_mirrors_uses_manjaro_fallback_for_manjaro_distro() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp")
+            .join(format!("archupgrade-manjaro-mirrors-{}-{id}", std::process::id()));
+        fs::create_dir_all(root_path.join("etc/pacman.d")).expect("mkdir pacman.d");
+
+        let runner = ScriptedRunner::with_responses(vec![]);
+        let backend = PacmanBackend::new(&runner, "/usr/bin/pacman-static", &root_path);
+        let distro = DistroInfo {
+            id: "manjaro".to_owned(),
+            ..DistroInfo::default()
+        };
+
+        backend
+            .refresh_mirrors(&distro, &EmptyProbe)
+            .expect("manjaro fallback mirrorlist succeeds");
+        let content = fs::read_to_string(root_path.join("etc/pacman.d/mirrorlist")).expect("read mirrorlist");
+        assert!(content.contains("/manjaro/stable/$repo/$arch"));
+        assert!(!content.contains("geo.mirror.pkgbuild.com"));
         let _ = fs::remove_dir_all(&root_path);
     }
 }
