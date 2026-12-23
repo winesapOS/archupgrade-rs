@@ -46,12 +46,13 @@ impl<'a> FlatpakBackend<'a> {
         repair: bool,
         uninstall_unused: bool,
     ) -> Result<(), AppError> {
+        let scope = if as_user.is_some() { "--user" } else { "--system" };
         if repair {
-            self.run_checked(&["repair"], as_user)?;
+            self.run_checked(&["repair", scope], as_user)?;
         }
-        self.run_checked(&["update", "-y", "--noninteractive"], as_user)?;
+        self.run_checked(&["update", scope, "-y", "--noninteractive"], as_user)?;
         if uninstall_unused {
-            self.run_checked(&["uninstall", "--unused", "-y", "--noninteractive"], as_user)?;
+            self.run_checked(&["uninstall", scope, "--unused", "-y", "--noninteractive"], as_user)?;
         }
         Ok(())
     }
@@ -154,12 +155,20 @@ mod tests {
         let calls = runner.calls.lock().expect("lock");
         assert_eq!(calls.len(), 6);
         assert_eq!(calls[0].as_user, None);
-        assert_eq!(calls[0].args, vec!["repair"]);
-        assert_eq!(calls[1].args, vec!["update", "-y", "--noninteractive"]);
-        assert_eq!(calls[2].args, vec!["uninstall", "--unused", "-y", "--noninteractive"]);
+        assert_eq!(calls[0].args, vec!["repair", "--system"]);
+        assert_eq!(calls[1].args, vec!["update", "--system", "-y", "--noninteractive"]);
+        assert_eq!(
+            calls[2].args,
+            vec!["uninstall", "--system", "--unused", "-y", "--noninteractive"]
+        );
         assert_eq!(calls[3].as_user.as_deref(), Some("winesap"));
-        assert_eq!(calls[3].args, vec!["repair"]);
+        assert_eq!(calls[3].args, vec!["repair", "--user"]);
         assert_eq!(calls[4].as_user.as_deref(), Some("winesap"));
+        assert_eq!(calls[4].args, vec!["update", "--user", "-y", "--noninteractive"]);
         assert_eq!(calls[5].as_user.as_deref(), Some("winesap"));
+        assert_eq!(
+            calls[5].args,
+            vec!["uninstall", "--user", "--unused", "-y", "--noninteractive"]
+        );
     }
 }

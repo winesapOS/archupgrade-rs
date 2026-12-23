@@ -154,6 +154,7 @@ upgrade:
             remove:
               - "pipewire"
               - "lib32-pipewire"
+              - "pipewire-audio"
             remove_nodeps: 2
             remove_nosave: true
             install_backend: pacman
