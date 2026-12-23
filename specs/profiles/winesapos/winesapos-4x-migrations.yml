@@ -209,16 +209,54 @@ upgrade:
             install:
               - "mangohud"
               - "lib32-mangohud"
-        - package_install:
+        - when:
+            package_not_installed: "bcachefs-tools"
+          package_install:
             backend: pacman
             packages:
               - "bcachefs-tools"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "glusterfs"
+          package_install:
+            backend: pacman
+            packages:
               - "glusterfs"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "modem-manager-gui"
+          package_install:
+            backend: pacman
+            packages:
               - "modem-manager-gui"
               - "usb_modeswitch"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "cups-pdf"
+          package_install:
+            backend: pacman
+            packages:
               - "cups-pdf"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed:
+              regex: "^tesseract-data-"
+          package_install:
+            backend: pacman
+            packages:
               - "tesseract-data-eng"
               - "tesseract-data-osd"
+            needed: true
+            ask_replace: true
+        - when:
+            package_not_installed: "pipewire"
+          package_install:
+            backend: pacman
+            packages:
               - "pipewire"
             needed: true
             ask_replace: true

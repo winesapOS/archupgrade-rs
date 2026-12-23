@@ -329,10 +329,26 @@ impl<'a> PacmanBackend<'a> {
     pub(crate) fn run_checked(&self, args: &[String]) -> Result<CommandResult, AppError> {
         let res = self.run_raw(args)?;
         if !res.success() {
+            let mut detail = res.stderr.trim().to_owned();
+            let stdout_tail: Vec<&str> = res
+                .stdout
+                .lines()
+                .map(str::trim_end)
+                .filter(|line| !line.is_empty())
+                .rev()
+                .take(20)
+                .collect();
+            if !stdout_tail.is_empty() {
+                let tail: String = stdout_tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+                if !detail.is_empty() {
+                    detail.push('\n');
+                }
+                detail.push_str(&tail);
+            }
             return Err(AppError::CommandFailed {
                 program: format!("{} {}", self.pacman_bin.display(), args.join(" ")),
                 exit_code: res.exit_code,
-                stderr: res.stderr.trim().to_owned(),
+                stderr: detail,
             });
         }
         Ok(res)

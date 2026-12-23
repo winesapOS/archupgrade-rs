@@ -63,7 +63,7 @@ upgrade:
                 pkgs="${pkgs} openssl-3"
               fi
               "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 ${pkgs}
-              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 coreutils git
+              "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 coreutils shadow git
             ignore_errors: false
         - when:
             package_not_installed: "kdialog"
