@@ -147,7 +147,9 @@ upgrade:
               "${ARCHUPGRADE_PACMAN}" -S --noconfirm konsole || true
             ignore_errors: true
         - when:
-            package_installed: "pipewire"
+            all:
+              - package_installed: "pipewire"
+              - package_not_installed: "libpipewire"
           package_replace:
             remove:
               - "pipewire"

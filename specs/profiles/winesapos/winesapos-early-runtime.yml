@@ -11,6 +11,12 @@ upgrade:
               if [ ! -x /usr/bin/pacman-static ]; then
                 "${ARCHUPGRADE_PACMAN}" --noconfirm -S pacman-static || true
               fi
+              if [ ! -x /usr/bin/pacman-static ] && [ ! -x /usr/local/bin/pacman-static ]; then
+                "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 \
+                  -o /usr/local/bin/pacman-static \
+                  "https://pkgbuild.com/~morganamilo/pacman-static/x86_64/bin/pacman-static" || true
+                chmod 0755 /usr/local/bin/pacman-static 2>/dev/null || true
+              fi
               if [ ! -x /usr/bin/paru-static ]; then
                 "${ARCHUPGRADE_PACMAN}" --noconfirm -S paru-static || true
               fi
