@@ -328,7 +328,18 @@ fn probe_pacman_version(runner: &dyn CommandRunner, bin: &Path) -> Option<String
 }
 
 fn resolve_aur_helper(prefer: &[String]) -> (Option<PathBuf>, Option<AurHelperKind>) {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+
     for name in prefer {
+        if let Some(dir) = &exe_dir {
+            let sibling = dir.join(name);
+            if is_executable_file(&sibling) {
+                let kind = classify_aur_helper(name);
+                return (Some(sibling), Some(kind));
+            }
+        }
         if let Some(path) = find_executable(name) {
             let kind = classify_aur_helper(name);
             return (Some(path), Some(kind));

@@ -54,7 +54,7 @@ jobs:
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/archupgrade" "dist/archupgrade-${{ matrix.target }}"
           chmod 0755 "dist/archupgrade-${{ matrix.target }}"
-      - name: Build companion bundle with pinned pacman-static (x86_64)
+      - name: Build companion bundle with pinned pacman-static and paru-static (x86_64)
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: |
           bash scripts/build-bundle.sh \

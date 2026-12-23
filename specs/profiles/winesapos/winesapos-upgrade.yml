@@ -31,9 +31,9 @@ preflight:
       prefer: true
       min_version: "7.0.0"
       bootstrap:
-        url: "https://winesapos.lukeshort.cloud/repo/winesapos-4.5.0/x86_64/\
-          pacman-static-7.1.0.r7.gb9f7d4a-4-x86_64.pkg.tar.xz"
-        hash: "093a250467a4390fd89f7867b1250e667b9fb6b8d70040769caf5dd4c191a37e"
+        url: "https://winesapos.lukeshort.cloud/repo/winesapos-4.6.0/x86_64/\
+          pacman-static-7.1.0.r9.g54d9411-15-x86_64.pkg.tar.xz"
+        hash: "92c0c1284e8ee5fd13b78a96893aa172f6b8f94d39f077814fd0eca1125e7a90"
         hash-algorithm: "sha256"
     aur:
       prefer:

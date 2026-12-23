@@ -46,7 +46,17 @@ impl<'a> AurBackend<'a> {
     }
 
     fn base_args(&self) -> Vec<String> {
-        vec!["--pacman".to_owned(), self.pacman_bin.display().to_string()]
+        let mut args = vec!["--pacman".to_owned(), self.pacman_bin.display().to_string()];
+        if self.helper_kind == AurHelperKind::Paru {
+            if let Some(dir) = self.pacman_bin.parent() {
+                let sibling_conf = dir.join("pacman-conf-static");
+                if sibling_conf.is_file() {
+                    args.push("--pacman-conf".to_owned());
+                    args.push(sibling_conf.display().to_string());
+                }
+            }
+        }
+        args
     }
 
     fn run_raw(&self, args: &[String]) -> Result<CommandResult, AppError> {
