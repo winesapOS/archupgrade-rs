@@ -75,9 +75,30 @@ upgrade:
               - "libwrap"
               - "lib32-libwrap"
               - "lib32-libxslt"
+              - "lib32-libnsl"
               - "openssl-1.0"
               - "lib32-openssl-1.0"
               - "webkit2gtk"
+            recursive: false
+            nosave: true
+            nodeps: 2
+            ignore_missing: true
+        - when:
+            distro: "manjaro"
+          package_remove:
+            packages:
+              - "linux54"
+              - "linux54-headers"
+              - "linux510"
+              - "linux510-headers"
+              - "linux515"
+              - "linux515-headers"
+              - "linux61"
+              - "linux61-headers"
+              - "linux66"
+              - "linux66-headers"
+              - "linux612"
+              - "linux612-headers"
             recursive: false
             nosave: true
             nodeps: 2
