@@ -77,7 +77,7 @@ upgrade:
               - "clang-libs"
             recursive: false
             nosave: false
-            nodeps: 1
+            nodeps: 2
             ignore_missing: true
         - when:
             package_installed: "pipewire-media-session"
@@ -89,7 +89,7 @@ upgrade:
               - "pipewire-media-session"
             recursive: false
             nosave: false
-            nodeps: 1
+            nodeps: 2
             ignore_missing: true
         - when:
             file_exists: "/etc/default/grub"
@@ -115,7 +115,7 @@ upgrade:
             remove:
               - "linux-neptune"
               - "linux-neptune-headers"
-            remove_nodeps: 1
+            remove_nodeps: 2
             remove_nosave: false
             install_backend: pacman
             install:
