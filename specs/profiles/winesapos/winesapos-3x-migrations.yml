@@ -135,6 +135,18 @@ upgrade:
             nosave: true
             nodeps: 2
             ignore_missing: true
+        - when:
+            all:
+              - distro: "steamos"
+              - file_not_contains:
+                  path: "/etc/pacman.conf"
+                  pattern: "^IgnorePkg\\s*=.*\\bfilesystem\\b"
+                  regex: true
+          text_edit:
+            path: "/etc/pacman.conf"
+            op: replace_regex
+            pattern: "IgnorePkg = "
+            replacement: "IgnorePkg = filesystem "
         - file_remove:
             - "/home/{{user}}/.local/share/Steam/package/beta"
         - text_edit:
