@@ -165,8 +165,9 @@ fn collect_verify_failures(
         }
         match pacman.check_updates() {
             Ok(pending) if !pending.is_empty() => failures.push(format!(
-                "{} pacman package update(s) still pending",
-                pending.packages.len()
+                "{} pacman package update(s) still pending: {}",
+                pending.packages.len(),
+                pending.packages.join(", ")
             )),
             Ok(_) => {}
             Err(err) => failures.push(format!("pacman update check failed: {err}")),
@@ -183,8 +184,9 @@ fn collect_verify_failures(
                 .and_then(|aur| aur.check_updates())
             {
                 Ok(pending) if !pending.is_empty() => failures.push(format!(
-                    "{} AUR package update(s) still pending",
-                    pending.packages.len()
+                    "{} AUR package update(s) still pending: {}",
+                    pending.packages.len(),
+                    pending.packages.join(", ")
                 )),
                 Ok(_) => {}
                 Err(err) => failures.push(format!("AUR update check failed: {err}")),
