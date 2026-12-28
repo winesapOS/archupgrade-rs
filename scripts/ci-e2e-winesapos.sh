@@ -25,11 +25,13 @@ echo "=== Running archupgrade winesapOS E2E on ${IMAGE} (user: ${USER_NAME}) ===
 docker pull "${IMAGE}"
 
 set +e
+# Use a non-overlay volume for /var/lib/flatpak so ostree hardlinks/renames do not hit EXDEV.
 docker run --rm \
   --privileged=true \
   -v "${BIN_PATH}:/usr/local/bin/archupgrade:ro" \
   -v "${REPO_ROOT}/specs:/work/specs:ro" \
   -v "${LOG_DIR}:/output" \
+  -v /var/lib/flatpak \
   -e "WINESAPOS_USER_NAME=${USER_NAME}" \
   "${IMAGE}" \
   /bin/bash -c '
