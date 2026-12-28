@@ -475,6 +475,9 @@ fn build_runtime_vars(graph: &ResolvedSpecGraph, pf: &PreflightContext, global: 
     builtins.insert("distro".to_owned(), pf.distro.id.clone());
     builtins.insert("distro_like".to_owned(), distro_like);
     builtins.insert("pacman_bin".to_owned(), pf.tools.pacman_bin.display().to_string());
+    if let Some(ver) = &pf.tools.pacman_version {
+        builtins.insert("pacman_version".to_owned(), ver.clone());
+    }
     if let Some(aur) = &pf.tools.aur_bin {
         builtins.insert("aur_bin".to_owned(), aur.display().to_string());
     }

@@ -15,15 +15,9 @@ upgrade:
             ops:
               - delete_section: "community"
         - when:
-            all:
-              - package_version:
-                  name: "pacman"
-                  op: ">="
-                  version: "6.1.0"
-              - package_version:
-                  name: "pacman"
-                  op: "<"
-                  version: "6.1.1"
+            var:
+              name: "pacman_version"
+              eq: "6.1.0"
           ini_edit:
             path: "/etc/pacman.conf"
             ops:
