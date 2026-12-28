@@ -13,9 +13,14 @@ upgrade:
           op: "<"
           version: "20250613.12fe085f-5"
       actions:
+        - when:
+            package_installed: "linux-firmware-valve"
+          set_flag: "reinstall_linux_firmware_valve"
         - package_remove:
             packages:
               - "linux-firmware"
+              - "linux-firmware-bnx2x"
+              - "linux-firmware-valve"
             recursive: false
             nosave: false
             nodeps: 2
@@ -25,4 +30,12 @@ upgrade:
             packages:
               - "linux-firmware"
             needed: false
+            ask_replace: true
+        - when:
+            flag: "reinstall_linux_firmware_valve"
+          package_install:
+            backend: pacman
+            packages:
+              - "linux-firmware-valve"
+            needed: true
             ask_replace: true
