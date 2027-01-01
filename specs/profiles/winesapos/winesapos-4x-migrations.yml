@@ -109,6 +109,21 @@ upgrade:
             ignore_missing: true
         - when:
             all:
+              - package_not_installed: "packagekit-qt6"
+              - package_installed:
+                  regex: "^nvidia"
+              - file_exists: "/etc/default/grub"
+              - file_not_contains:
+                  path: "/etc/default/grub"
+                  pattern: "nvidia_drm.modeset=1"
+                  regex: false
+          text_edit:
+            path: "/etc/default/grub"
+            op: replace_regex
+            pattern: 'GRUB_CMDLINE_LINUX="'
+            replacement: 'GRUB_CMDLINE_LINUX="nvidia_drm.modeset=1 '
+        - when:
+            all:
               - file_exists: "/etc/default/grub"
               - file_not_contains:
                   path: "/etc/default/grub"
@@ -210,6 +225,34 @@ upgrade:
             - "/home/{{user}}/Desktop/bauh.desktop"
             - "/home/{{user}}/Desktop/appimagepool.desktop"
         - when:
+            package_installed: "asusctl-git"
+          set_flag: "install_asusctl"
+        - when:
+            flag: "install_asusctl"
+          package_remove:
+            packages:
+              - "asusctl-git"
+            recursive: true
+            nosave: true
+            ignore_missing: true
+        - when:
+            all:
+              - file_exists: "/etc/modules-load.d/winesapos-controllers.conf"
+              - command_exists: "dkms"
+          shell:
+            command: |
+              set -e
+              modprobe -r xpad-noone || true
+              dkms remove -m xpad-noone -v 1.0 --all || true
+              rm -rf /usr/src/xpad-noone-1.0
+              git clone https://github.com/forkymcforkface/xpad-noone /usr/src/xpad-noone-1.0
+              for kernel in /usr/lib/modules/[0-9]*; do
+                [ -d "${kernel}" ] || continue
+                dkms install -m xpad-noone -v 1.0 -k "$(basename "${kernel}")" || true
+              done
+              modprobe xpad-noone || true
+            ignore_errors: true
+        - when:
             package_installed: "mangohud-git"
           set_flag: "install_mangohud"
         - when:
@@ -222,3 +265,18 @@ upgrade:
             nosave: true
             nodeps: 2
             ignore_missing: true
+        - when:
+            all:
+              - file_exists: "/etc/fstab"
+              - file_contains:
+                  path: "/etc/fstab"
+                  pattern: '\sbtrfs\s+[^\n]*(,|\s)discard(,|\s|$)'
+                  regex: true
+          shell:
+            command: |
+              set -e
+              sed -i -E \
+                '/[[:space:]]btrfs[[:space:]]/s/([[:space:],])discard([[:space:],]|$)/\1nodiscard\2/g' \
+                /etc/fstab
+              systemctl enable fstrim.timer || true
+            ignore_errors: true

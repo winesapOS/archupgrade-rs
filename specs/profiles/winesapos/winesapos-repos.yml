@@ -21,6 +21,19 @@ upgrade:
       message: "Configuring winesapOS, Arch, SteamOS, Chaotic AUR, and T2 repositories..."
       actions:
         - when:
+            all:
+              - var:
+                  name: "image_type"
+                  eq: "secure"
+              - file_exists: "/etc/sudoers.d/{{user}}"
+              - file_not_exists: "/root/etc-sudoersd-{{user}}"
+          shell:
+            command: |
+              set -e
+              mv "/etc/sudoers.d/{{user}}" "/root/etc-sudoersd-{{user}}"
+              printf '%s ALL=(root) NOPASSWD:ALL\n' "{{user}}" > "/etc/sudoers.d/{{user}}"
+              chmod 0440 "/etc/sudoers.d/{{user}}"
+        - when:
             service_active: "packagekit"
           systemd:
             action: stop_and_mask

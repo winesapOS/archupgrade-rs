@@ -289,6 +289,16 @@ upgrade:
               fi
             ignore_errors: true
         - when:
+            all:
+              - package_installed: "plasma-login-manager"
+              - file_exists: "/etc/plasmalogin.conf.d/winesapos.conf"
+          ini_edit:
+            path: "/etc/plasmalogin.conf.d/winesapos.conf"
+            ops:
+              - delete_key:
+                  section: "Greeter"
+                  key: "PreselectedSession"
+        - when:
             package_installed: "plasma-login-manager"
           ini_edit:
             path: "/etc/plasmalogin.conf.d/uid.conf"
@@ -356,6 +366,21 @@ upgrade:
             nosave: true
             nodeps: 2
             ignore_missing: true
+        - when:
+            all:
+              - package_not_installed:
+                  regex: "^yay"
+              - file_exists: "/usr/bin/yay"
+          shell:
+            command: |
+              set -e
+              mv /usr/bin/yay /usr/local/bin/yay
+              if "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 yay; then
+                rm -f /usr/local/bin/yay
+              else
+                mv /usr/local/bin/yay /usr/bin/yay
+              fi
+            ignore_errors: true
         - remove_orphans:
             enabled: true
         - shell:
@@ -374,6 +399,14 @@ upgrade:
             backend: aur
             packages:
               - "steamtinkerlaunch-git"
+            needed: true
+            ask_replace: true
+        - when:
+            flag: "install_asusctl"
+          package_install:
+            backend: aur
+            packages:
+              - "asusctl"
             needed: true
             ask_replace: true
         - when:
@@ -424,5 +457,127 @@ upgrade:
                   ;;
               esac
             ignore_errors: true
+        - when:
+            all:
+              - package_installed: "sddm"
+              - package_not_installed: "plasma-keyboard"
+          shell:
+            command: |
+              set -e
+              if "${ARCHUPGRADE_PACMAN}" --noconfirm -S --needed --ask 4 plasma-keyboard; then
+                mkdir -p /etc/sddm.conf.d/
+                comp_cmd="kwin_wayland --drm --no-lockscreen --no-global-shortcuts"
+                comp_cmd="${comp_cmd} --locale1 --inputmethod plasma-keyboard"
+                printf '%s\n' \
+                  '[General]' \
+                  'DisplayServer=wayland' \
+                  'GreeterEnvironment=QT_WAYLAND_SHELL_INTEGRATION=layer-shell' \
+                  '' \
+                  '[Wayland]' \
+                  "CompositorCommand=${comp_cmd}" \
+                  > /etc/sddm.conf.d/winesapos.conf
+                if ! grep -qxF 'KWIN_IM_SHOW_ALWAYS=1' /etc/environment 2>/dev/null; then
+                  printf 'KWIN_IM_SHOW_ALWAYS=1\n' >> /etc/environment
+                fi
+              fi
+            ignore_errors: true
+        - when:
+            package_installed: "nvidia-dkms"
+          package_install:
+            backend: pacman
+            packages:
+              - "extra/nvidia-dkms"
+              - "extra/nvidia-utils"
+              - "multilib/lib32-nvidia-utils"
+              - "extra/opencl-nvidia"
+              - "multilib/lib32-opencl-nvidia"
+            needed: false
+            ask_replace: true
         - remove_orphans:
             enabled: true
+        - when:
+            all:
+              - command_exists: "dmidecode"
+              - command_succeeds: "dmidecode -s system-product-name | grep -q '^Mac'"
+              - package_not_installed: "mbpfan-git"
+          shell:
+            command: |
+              set -e
+              if command -v paru-static >/dev/null 2>&1; then
+                sudo -H -u "{{user}}" paru-static --pacman "${ARCHUPGRADE_PACMAN}" \
+                  --noconfirm -S --needed --removemake mbpfan-git
+              elif command -v paru >/dev/null 2>&1; then
+                sudo -H -u "{{user}}" paru --pacman "${ARCHUPGRADE_PACMAN}" \
+                  --noconfirm -S --needed --removemake mbpfan-git
+              fi
+              if [ -f /etc/mbpfan.conf ]; then
+                "${ARCHUPGRADE_BIN}" ini set /etc/mbpfan.conf general min_fan_speed 1300
+                "${ARCHUPGRADE_BIN}" ini set /etc/mbpfan.conf general max_fan_speed 6200
+                "${ARCHUPGRADE_BIN}" ini set /etc/mbpfan.conf general max_temp 105
+                systemctl enable --now mbpfan || true
+              fi
+            ignore_errors: true
+        - when:
+            all:
+              - file_contains:
+                  path: "/etc/winesapos/VERSION"
+                  pattern: "^3\\.0"
+                  regex: true
+              - file_exists: "/boot/efi"
+          shell:
+            command: |
+              set -e
+              grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+                --bootloader-id=winesapOS --removable --no-nvram
+            ignore_errors: true
+        - shell:
+            command: |
+              set -e
+              cfg_dir="/home/{{user}}/.config"
+              [ -d "${cfg_dir}" ] || exit 0
+              ts="$(date --iso-8601=seconds)"
+              backup_dir="/etc/winesapos/plasma-configs-${ts}"
+              found=0
+              for path in "${cfg_dir}"/*plasma* "${cfg_dir}"/*kde* "${cfg_dir}"/*kwin*; do
+                [ -e "${path}" ] || continue
+                if [ "${found}" -eq 0 ]; then
+                  mkdir -p "${backup_dir}"
+                  found=1
+                fi
+                mv "${path}" "${backup_dir}/"
+              done
+            ignore_errors: true
+        - when:
+            all:
+              - var:
+                  name: "image_type"
+                  eq: "secure"
+              - file_exists: "/root/etc-sudoersd-{{user}}"
+          shell:
+            command: |
+              set -e
+              rm -f "/etc/sudoers.d/{{user}}"
+              mv "/root/etc-sudoersd-{{user}}" "/etc/sudoers.d/{{user}}"
+        - shell:
+            command: |
+              set -e
+              ts="$(date --iso-8601=seconds)"
+              orig_ver="unknown"
+              if [ -f /usr/lib/os-release-winesapos ]; then
+                orig_ver="$(grep '^VERSION_ID=' /usr/lib/os-release-winesapos | cut -d= -f2 || echo unknown)"
+              elif [ -f /etc/winesapos/VERSION ]; then
+                orig_ver="$(cat /etc/winesapos/VERSION)"
+              fi
+              tmp_release="/var/cache/archupgrade/os-release-winesapos"
+              mkdir -p /var/cache/archupgrade /etc/winesapos
+              url="https://raw.githubusercontent.com/winesapOS/winesapOS/main/rootfs/usr/lib/os-release-winesapos"
+              "${ARCHUPGRADE_BIN}" download --retry 5 --retry-delay 2 -o "${tmp_release}" "${url}"
+              [ -s "${tmp_release}" ]
+              new_ver="$(grep '^VERSION_ID=' "${tmp_release}" | cut -d= -f2 || echo unknown)"
+              printf 'VERSION_ORIGINAL=%s,VERSION_NEW=%s,DATE=%s\n' \
+                "${orig_ver}" "${new_ver}" "${ts}" >> /etc/winesapos/UPGRADED
+              printf 'VARIANT="%s"\nVARIANT_ID=%s\n' "{{image_type}}" "{{image_type}}" >> "${tmp_release}"
+              rm -f /etc/winesapos/VERSION /etc/winesapos/IMAGE_TYPE /usr/lib/os-release-winesapos
+              mv "${tmp_release}" /usr/lib/os-release-winesapos
+              ln -sf /usr/lib/os-release-winesapos /etc/os-release-winesapos
+            ignore_errors: true
