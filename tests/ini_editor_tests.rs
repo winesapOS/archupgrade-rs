@@ -107,3 +107,33 @@ GRUB_TIMEOUT=5
     assert!(rendered.contains("GRUB_THEME=/boot/grub/themes/Vimix/theme.txt"));
     assert_eq!(doc.get_key("", "GRUB_TIMEOUT").as_deref(), Some("3"));
 }
+
+#[test]
+fn delete_key_removes_entries_from_duplicate_sections() {
+    let pacman_conf = "\
+# First options block
+[options]
+HoldPkg = pacman glibc
+XferCommand = /usr/bin/curl-static -o %o %u
+
+[core]
+Include = /etc/pacman.d/mirrorlist
+
+# Second options block
+[options]
+NoExtract = usr/share/doc/*
+XferCommand = /usr/bin/curl-static -L -o %o %u
+";
+    let mut doc = IniDocument::parse(pacman_conf);
+    doc.apply_ops(&[IniOp::DeleteKey(IniKeyRef {
+        section: "options".into(),
+        key: "XferCommand".into(),
+    })]);
+
+    let rendered = doc.render();
+    assert!(!rendered.contains("XferCommand"));
+    assert!(rendered.contains("HoldPkg = pacman glibc"));
+    assert!(rendered.contains("NoExtract = usr/share/doc/*"));
+    assert!(rendered.contains("# First options block"));
+    assert!(rendered.contains("# Second options block"));
+}

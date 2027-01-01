@@ -145,15 +145,15 @@ impl IniDocument {
     }
 
     pub fn delete_key(&mut self, section: &str, key: &str) {
-        let Some((start, end)) = self.section_body_range(section) else {
-            return;
-        };
-        let mut idx = end;
-        while idx > start {
-            idx -= 1;
-            if let Some((k, _)) = parse_key_value_line(&self.lines[idx]) {
-                if k == key {
-                    self.lines.remove(idx);
+        let ranges = self.section_body_ranges(section);
+        for (start, end) in ranges.into_iter().rev() {
+            let mut idx = end;
+            while idx > start {
+                idx -= 1;
+                if let Some((k, _)) = parse_key_value_line(&self.lines[idx]) {
+                    if k == key {
+                        self.lines.remove(idx);
+                    }
                 }
             }
         }
@@ -237,6 +237,27 @@ impl IniDocument {
         }
         let (header_idx, end_idx) = self.section_full_range(section)?;
         Some((header_idx + 1, end_idx))
+    }
+
+    fn section_body_ranges(&self, section: &str) -> Vec<(usize, usize)> {
+        if section.is_empty() {
+            return self.section_body_range(section).into_iter().collect();
+        }
+        let mut ranges = Vec::new();
+        let mut pos = 0;
+        while pos < self.lines.len() {
+            if parse_section_header(&self.lines[pos]) == Some(section) {
+                let end_idx = self.lines[pos + 1..]
+                    .iter()
+                    .position(|line| parse_section_header(line).is_some())
+                    .map_or(self.lines.len(), |rel| pos + 1 + rel);
+                ranges.push((pos + 1, end_idx));
+                pos = end_idx;
+            } else {
+                pos += 1;
+            }
+        }
+        ranges
     }
 }
 
