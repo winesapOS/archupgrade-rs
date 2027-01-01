@@ -79,7 +79,9 @@ upgrade:
               - set_key:
                   section: "options"
                   key: "XferCommand"
-                  value: "{{archupgrade_bin}} download --connect-timeout 60 --retry 10 --retry-delay 5 -o %o %u"
+                  value: >-
+                    {{archupgrade_bin}} download --connect-timeout 60 --retry 10 --retry-delay 5
+                    --speed-limit 102400 --speed-time 30 -o %o %u
         - keyring_refresh:
             reinit_gnupg: true
             recv_keys:

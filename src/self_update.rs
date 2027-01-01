@@ -134,6 +134,7 @@ pub fn perform_self_update(client: &HttpClient, req: &SelfUpdateRequest<'_>) -> 
         expected_hash: Some(ExpectedHash::new(HashAlgorithm::Sha256, &asset.sha256)),
         continue_download: false,
         verification_retries: 2,
+        speed_limit: None,
     };
     if let Err(err) = download_to_file(client, &asset.url, &staged, &download_opts) {
         let _ = fs::remove_file(&staged);

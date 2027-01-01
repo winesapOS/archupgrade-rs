@@ -81,6 +81,7 @@ impl<'a> ArchiveBackend<'a> {
                 expected_hash: Some(expected),
                 continue_download: false,
                 verification_retries: self.client.config().retries,
+                speed_limit: None,
             };
             download_to_file(self.client, &pkg.url, &dest, &opts)?;
             cleanup.0.push(dest.clone());

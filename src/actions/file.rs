@@ -55,6 +55,7 @@ pub fn execute_file_download(
         expected_hash,
         continue_download: false,
         verification_retries: client.config().retries,
+        speed_limit: None,
     };
 
     download_to_file(client, &action.url, &dest, &opts)?;

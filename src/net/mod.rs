@@ -12,7 +12,9 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 
 use crate::cli::DownloadArgs;
 use crate::error::AppError;
-use crate::net::integrity::{DownloadOptions, ExpectedHash, download_to_file, download_to_writer};
+use crate::net::integrity::{
+    DownloadOptions, ExpectedHash, SpeedLimit, download_to_file, download_to_writer_with_speed_limit,
+};
 use crate::spec::schema::HashAlgorithm;
 
 pub const DEFAULT_CONNECTIVITY_URL: &str = "https://ping.archlinux.org/";
@@ -182,6 +184,10 @@ pub fn run_download(args: &DownloadArgs, offline: bool) -> Result<(), AppError> 
     }
 
     let expected_hash = extract_expected_hash(args)?;
+    let speed_limit = (args.speed_limit > 0 && args.speed_time > 0).then_some(SpeedLimit {
+        min_bytes_per_sec: args.speed_limit,
+        duration: Duration::from_secs(args.speed_time),
+    });
     let client = HttpClient::new(HttpConfig {
         connect_timeout: Duration::from_secs(args.connect_timeout),
         request_timeout: Duration::from_secs(args.timeout),
@@ -195,11 +201,12 @@ pub fn run_download(args: &DownloadArgs, offline: bool) -> Result<(), AppError> 
             expected_hash,
             continue_download: args.continue_download,
             verification_retries: args.retry,
+            speed_limit,
         };
         download_to_file(&client, &args.url, &dest, &opts)?;
     } else {
         let mut stdout = io::stdout().lock();
-        download_to_writer(&client, &args.url, &mut stdout, expected_hash.as_ref())?;
+        download_to_writer_with_speed_limit(&client, &args.url, &mut stdout, expected_hash.as_ref(), speed_limit)?;
     }
 
     Ok(())

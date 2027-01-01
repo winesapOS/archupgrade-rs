@@ -165,6 +165,7 @@ fn bootstrap_pacman_static(
         expected_hash: Some(ExpectedHash::new(src.hash_algorithm, &src.hash)),
         continue_download: false,
         verification_retries: client.config().retries,
+        speed_limit: None,
     };
     download_to_file(client, &src.url, &archive_path, &opts)?;
 

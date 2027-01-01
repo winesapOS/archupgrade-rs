@@ -163,3 +163,55 @@ fn download_rejects_bad_checksum_and_offline_mode() {
         .expect("run offline download");
     assert_eq!(offline.status.code(), Some(i32::from(EXIT_PREFLIGHT)));
 }
+
+#[test]
+fn download_aborts_immediately_when_below_speed_limit() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind listener");
+    let addr = listener.local_addr().expect("local addr");
+    let handle = thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                break;
+            }
+        }
+        let header = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n";
+        let _ = stream.write_all(header.as_bytes());
+        for _ in 0..8 {
+            if stream.write_all(b"slow").is_err() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(400));
+        }
+    });
+
+    let dir = TempDir::new("slow");
+    let out_file = dir.0.join("slow.pkg.tar.zst");
+    let output = Command::new(bin_path())
+        .args([
+            "download",
+            "--retry",
+            "5",
+            "--retry-delay",
+            "0",
+            "--speed-limit",
+            "10000",
+            "--speed-time",
+            "1",
+            "-o",
+            out_file.to_str().expect("utf8 path"),
+            &format!("http://{addr}/slow.pkg.tar.zst"),
+        ])
+        .output()
+        .expect("run slow download");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_FATAL)));
+    assert!(stderr.contains("download speed below"), "stderr: {stderr}");
+    assert!(!out_file.exists());
+    handle.join().expect("server exits");
+}

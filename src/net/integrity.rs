@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256, Sha512};
 use tracing::warn;
@@ -102,11 +103,77 @@ pub fn verify_file(path: &Path, expected: &ExpectedHash) -> Result<(), AppError>
     Ok(())
 }
 
+pub const SPEED_LIMIT_ERROR_PREFIX: &str = "download speed below ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpeedLimit {
+    pub min_bytes_per_sec: u64,
+    pub duration: Duration,
+}
+
+impl SpeedLimit {
+    #[must_use]
+    pub const fn enabled(self) -> bool {
+        self.min_bytes_per_sec > 0 && !self.duration.is_zero()
+    }
+}
+
+struct SpeedMonitor {
+    limit: Option<SpeedLimit>,
+    window_start: Instant,
+    window_bytes: u64,
+    below_since: Option<Instant>,
+}
+
+impl SpeedMonitor {
+    fn new(limit: Option<SpeedLimit>) -> Self {
+        Self {
+            limit: limit.filter(|l| l.enabled()),
+            window_start: Instant::now(),
+            window_bytes: 0,
+            below_since: None,
+        }
+    }
+
+    fn record(&mut self, url: &str, bytes_read: usize) -> Result<(), AppError> {
+        let Some(limit) = self.limit else {
+            return Ok(());
+        };
+        self.window_bytes = self.window_bytes.saturating_add(bytes_read as u64);
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.window_start);
+        if elapsed < Duration::from_secs(1) {
+            return Ok(());
+        }
+        let elapsed_ms = elapsed.as_millis().max(1);
+        let rate = (u128::from(self.window_bytes) * 1000) / elapsed_ms;
+        if rate < u128::from(limit.min_bytes_per_sec) {
+            let since = *self.below_since.get_or_insert(self.window_start);
+            if now.duration_since(since) >= limit.duration {
+                return Err(AppError::network(
+                    url,
+                    format!(
+                        "{SPEED_LIMIT_ERROR_PREFIX}{} B/s for {}s (measured {rate} B/s)",
+                        limit.min_bytes_per_sec,
+                        limit.duration.as_secs()
+                    ),
+                ));
+            }
+        } else {
+            self.below_since = None;
+        }
+        self.window_start = now;
+        self.window_bytes = 0;
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct DownloadOptions {
     pub expected_hash: Option<ExpectedHash>,
     pub continue_download: bool,
     pub verification_retries: u32,
+    pub speed_limit: Option<SpeedLimit>,
 }
 
 pub fn download_to_file(client: &HttpClient, url: &str, dest: &Path, opts: &DownloadOptions) -> Result<u64, AppError> {
@@ -127,11 +194,11 @@ pub fn download_to_file(client: &HttpClient, url: &str, dest: &Path, opts: &Down
             None
         };
 
-        let result = fetch_into_part(client, url, &part_path, resume_offset);
+        let result = fetch_into_part(client, url, &part_path, resume_offset, opts.speed_limit);
         let bytes_total = match result {
             Ok(n) => n,
             Err(err) => {
-                if attempt == total_attempts || is_non_retryable_http_error(&err) {
+                if attempt == total_attempts || is_non_retryable_http_error(&err) || is_speed_limit_error(&err) {
                     let _ = std::fs::remove_file(&part_path);
                     return Err(err);
                 }
@@ -173,8 +240,19 @@ pub fn download_to_writer(
     writer: &mut dyn Write,
     expected_hash: Option<&ExpectedHash>,
 ) -> Result<u64, AppError> {
+    download_to_writer_with_speed_limit(client, url, writer, expected_hash, None)
+}
+
+pub fn download_to_writer_with_speed_limit(
+    client: &HttpClient,
+    url: &str,
+    writer: &mut dyn Write,
+    expected_hash: Option<&ExpectedHash>,
+    speed_limit: Option<SpeedLimit>,
+) -> Result<u64, AppError> {
     let mut stream = client.get_stream(url, None)?;
     let mut hasher = expected_hash.map(|e| StreamingHasher::new(e.algorithm));
+    let mut monitor = SpeedMonitor::new(speed_limit);
     let mut buf = [0u8; BUFFER_SIZE];
     let mut total = 0u64;
 
@@ -186,6 +264,7 @@ pub fn download_to_writer(
         if n == 0 {
             break;
         }
+        monitor.record(url, n)?;
         writer
             .write_all(&buf[..n])
             .map_err(|err| AppError::io("<stdout>", err))?;
@@ -218,6 +297,7 @@ fn fetch_into_part(
     url: &str,
     part_path: &Path,
     resume_offset: Option<u64>,
+    speed_limit: Option<SpeedLimit>,
 ) -> Result<u64, AppError> {
     let mut stream = client.get_stream(url, resume_offset)?;
     let appending = resume_offset.is_some() && stream.status == 206;
@@ -238,6 +318,7 @@ fn fetch_into_part(
 
     let mut total = if appending { resume_offset.unwrap_or(0) } else { 0 };
     let mut writer = BufWriter::with_capacity(BUFFER_SIZE, file);
+    let mut monitor = SpeedMonitor::new(speed_limit);
     let mut buf = [0u8; BUFFER_SIZE];
 
     loop {
@@ -248,6 +329,7 @@ fn fetch_into_part(
         if n == 0 {
             break;
         }
+        monitor.record(url, n)?;
         writer
             .write_all(&buf[..n])
             .map_err(|err| AppError::io(part_path, err))?;
@@ -262,6 +344,11 @@ fn fetch_into_part(
         .map_err(|err| AppError::io(part_path, err))?;
 
     Ok(total)
+}
+
+#[must_use]
+pub fn is_speed_limit_error(err: &AppError) -> bool {
+    matches!(err, AppError::Network { message, .. } if message.starts_with(SPEED_LIMIT_ERROR_PREFIX))
 }
 
 #[must_use]
@@ -399,6 +486,7 @@ mod tests {
             expected_hash: Some(expected),
             continue_download: true,
             verification_retries: 0,
+            speed_limit: None,
         };
         let bytes =
             download_to_file(&fast_client(), &format!("{base}/pkg"), &dest, &opts).expect("resumed download succeeds");
@@ -422,6 +510,7 @@ mod tests {
             expected_hash: Some(ExpectedHash::new(HashAlgorithm::Sha256, "0".repeat(64))),
             continue_download: false,
             verification_retries: 1,
+            speed_limit: None,
         };
 
         let err = download_to_file(&fast_client(), &format!("{base}/bad"), &dest, &opts)
@@ -444,6 +533,7 @@ mod tests {
             expected_hash: None,
             continue_download: false,
             verification_retries: 5,
+            speed_limit: None,
         };
 
         let err = download_to_file(&fast_client(), &format!("{base}/missing.db.sig"), &dest, &opts)

@@ -139,6 +139,12 @@ pub struct DownloadArgs {
     #[arg(short = 'C', long = "continue")]
     pub continue_download: bool,
 
+    #[arg(short = 'Y', long, default_value_t = 0)]
+    pub speed_limit: u64,
+
+    #[arg(short = 'y', long, default_value_t = 30)]
+    pub speed_time: u64,
+
     #[arg(long)]
     pub sha256: Option<String>,
 
@@ -246,6 +252,10 @@ mod tests {
             "10",
             "--retry-delay",
             "5",
+            "--speed-limit",
+            "102400",
+            "--speed-time",
+            "30",
             "-o",
             "/var/cache/pacman/pkg/foo.pkg.tar.zst.part",
             "https://geo.mirror.pkgbuild.com/core/os/x86_64/foo.pkg.tar.zst",
@@ -258,6 +268,8 @@ mod tests {
         assert_eq!(args.connect_timeout, 60);
         assert_eq!(args.retry, 10);
         assert_eq!(args.retry_delay, 5);
+        assert_eq!(args.speed_limit, 102_400);
+        assert_eq!(args.speed_time, 30);
         assert_eq!(
             args.output,
             Some(PathBuf::from("/var/cache/pacman/pkg/foo.pkg.tar.zst.part"))
