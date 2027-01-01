@@ -280,3 +280,66 @@ upgrade:
                 /etc/fstab
               systemctl enable fstrim.timer || true
             ignore_errors: true
+        - when:
+            all:
+              - file_exists: "/etc/fstab"
+              - file_contains:
+                  path: "/etc/fstab"
+                  pattern: '\sbtrfs\s+[^\n]*(,|\s)commit=600(,|\s|$)'
+                  regex: true
+          shell:
+            command: |
+              set -e
+              sed -i -E \
+                '/[[:space:]]btrfs[[:space:]]/s/([[:space:],])commit=600([[:space:],]|$)/\1commit=300\2/g' \
+                /etc/fstab
+            ignore_errors: true
+        - when:
+            file_exists: "/etc/fstab"
+          shell:
+            command: |
+              set -e
+              tmp_fstab="/var/cache/archupgrade/fstab.dedup"
+              mkdir -p /var/cache/archupgrade
+              awk '/^[[:space:]]*tmpfs[[:space:]]/ { if (seen[$0]++) next } { print }' /etc/fstab > "${tmp_fstab}"
+              if ! cmp -s /etc/fstab "${tmp_fstab}"; then
+                cat "${tmp_fstab}" > /etc/fstab
+              fi
+              rm -f "${tmp_fstab}"
+            ignore_errors: true
+        - when:
+            all:
+              - command_exists: "btrfs"
+              - command_succeeds: "findmnt -no FSTYPE / 2>/dev/null | grep -qx btrfs"
+          shell:
+            command: |
+              set -e
+              qout="$(btrfs qgroup show / 2>&1 || true)"
+              if printf '%s\n' "${qout}" | grep -q 'quotas not enabled'; then
+                exit 0
+              fi
+              if ! printf '%s\n' "${qout}" | grep -qE 'EiB|inconsistent|No such file or directory'; then
+                exit 0
+              fi
+              mount -o remount,nodiscard / 2>/dev/null || true
+              mount -o remount,nodiscard /home 2>/dev/null || true
+              root_qg="$(grep -E '^QGROUP=' /etc/snapper/configs/root 2>/dev/null | cut -d'"' -f2 || true)"
+              home_qg="$(grep -E '^QGROUP=' /etc/snapper/configs/home 2>/dev/null | cut -d'"' -f2 || true)"
+              btrfs quota disable /
+              sleep 2
+              btrfs quota enable /
+              [ -n "${root_qg}" ] && btrfs qgroup create "${root_qg}" / || true
+              [ -n "${home_qg}" ] && btrfs qgroup create "${home_qg}" / || true
+              btrfs subvolume list / | awk '{print $2, $NF}' | while read -r id path; do
+                case "${path}" in
+                  .snapshots/*/snapshot)
+                    [ -n "${root_qg}" ] && btrfs qgroup assign --no-rescan "0/${id}" "${root_qg}" / || true
+                    ;;
+                  home/.snapshots/*/snapshot)
+                    [ -n "${home_qg}" ] && btrfs qgroup assign --no-rescan "0/${id}" "${home_qg}" / || true
+                    ;;
+                esac
+              done
+              btrfs quota rescan -W / 2>/dev/null || true
+              btrfs quota rescan -w / || btrfs quota rescan -W /
+            ignore_errors: true
