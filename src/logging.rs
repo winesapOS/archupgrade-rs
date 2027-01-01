@@ -115,23 +115,45 @@ impl<'a> MakeWriter<'a> for TeeMakeWriter {
 
 impl Write for TeeWriter {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        io::stderr().write_all(buf)?;
+        let mut stderr = io::stderr();
         if let Some(file) = &self.file {
             if let Ok(mut guard) = file.lock() {
-                guard.write_all(buf)?;
+                write_tee(buf, &mut stderr, Some(&mut *guard))?;
+                return Ok(buf.len());
             }
         }
+        write_tee::<_, io::Sink>(buf, &mut stderr, None)?;
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        io::stderr().flush()?;
+        let mut stderr = io::stderr();
         if let Some(file) = &self.file {
             if let Ok(mut guard) = file.lock() {
-                guard.flush()?;
+                return flush_tee(&mut stderr, Some(&mut *guard));
             }
         }
-        Ok(())
+        flush_tee::<_, io::Sink>(&mut stderr, None)
+    }
+}
+
+fn write_tee<E: Write, F: Write>(buf: &[u8], stderr: &mut E, file: Option<&mut F>) -> io::Result<()> {
+    if let Some(f) = file {
+        f.write_all(buf)?;
+    }
+    match stderr.write_all(buf) {
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
+fn flush_tee<E: Write, F: Write>(stderr: &mut E, file: Option<&mut F>) -> io::Result<()> {
+    if let Some(f) = file {
+        f.flush()?;
+    }
+    match stderr.flush() {
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
     }
 }
 
@@ -246,5 +268,26 @@ mod tests {
         assert_eq!(format_utc_compact(0), "1970-01-01T000000Z");
         assert_eq!(format_utc_compact(1_704_067_200), "2024-01-01T000000Z");
         assert_eq!(format_utc_compact(1_709_164_800), "2024-02-29T000000Z");
+    }
+
+    #[test]
+    fn tee_writer_persists_log_file_when_stderr_breaks() {
+        struct BrokenPipeWriter;
+
+        impl Write for BrokenPipeWriter {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "broken pipe"))
+            }
+        }
+
+        let mut stderr = BrokenPipeWriter;
+        let mut log_buf = Vec::new();
+        write_tee(b"phase failed\n", &mut stderr, Some(&mut log_buf)).expect("broken pipe ignored");
+        flush_tee(&mut stderr, Some(&mut log_buf)).expect("broken pipe flush ignored");
+        assert_eq!(log_buf, b"phase failed\n");
     }
 }
